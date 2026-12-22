@@ -7,8 +7,9 @@ import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
-from fastapi.responses import PlainTextResponse
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.api.agent import router as agent_router
 from backend.api.gateway import create_default_gateway, router as gateway_router
@@ -137,3 +138,49 @@ def metrics(request: Request) -> PlainTextResponse:
         content="\n".join(lines) + "\n",
         media_type="text/plain; version=0.0.4; charset=utf-8",
     )
+
+
+def mount_spa_frontend(app_instance: FastAPI, dist_dir: Path | None = None) -> bool:
+    """Mount built React SPA static assets and index.html fallback when frontend/dist exists."""
+    resolved_dist = (
+        dist_dir or Path(__file__).resolve().parent.parent / "frontend" / "dist"
+    ).resolve()
+    index_file = resolved_dist / "index.html"
+    if not index_file.is_file():
+        logger.info("Frontend dist not found at %s; SPA static serving disabled.", resolved_dist)
+        return False
+
+    assets_dir = resolved_dist / "assets"
+    if assets_dir.is_dir():
+        app_instance.mount(
+            "/assets",
+            StaticFiles(directory=str(assets_dir)),
+            name="spa-assets",
+        )
+
+    @app_instance.get("/", include_in_schema=False)
+    async def spa_index() -> FileResponse:
+        return FileResponse(index_file)
+
+    @app_instance.get("/{full_path:path}", include_in_schema=False)
+    async def spa_fallback(full_path: str) -> FileResponse:
+        clean = full_path.lstrip("/")
+        if (
+            clean == "api"
+            or clean.startswith("api/")
+            or clean.startswith("assets/")
+            or clean in {"healthz", "metrics"}
+        ):
+            raise HTTPException(status_code=404, detail="Not Found")
+
+        if clean:
+            candidate = (resolved_dist / clean).resolve()
+            if candidate.is_relative_to(resolved_dist) and candidate.is_file():
+                return FileResponse(candidate)
+
+        return FileResponse(index_file)
+
+    return True
+
+
+mount_spa_frontend(app)

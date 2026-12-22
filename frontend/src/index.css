@@ -1,0 +1,120 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --scrollbar-track: #0b1120;
+  --scrollbar-thumb: #334155;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  accent-color: #22d3ee;
+}
+
+@supports not (scrollbar-color: auto) {
+  .console-scroll {
+    scrollbar-width: auto;
+  }
+  .console-scroll::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  .console-scroll::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+  .console-scroll::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+}
+
+.console-scroll {
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-width: thin;
+}
+
+/* Native <details> Tool Trace Accordion (Modern Web Guidance) */
+details.trace-item > summary {
+  list-style: none;
+}
+
+details.trace-item > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.trace-item > summary .trace-chevron {
+  transition: rotate 0.2s ease;
+  rotate: -90deg;
+}
+
+details.trace-item[open] > summary .trace-chevron {
+  rotate: 0deg;
+}
+
+details.trace-item::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+details.trace-item:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.trace-item::details-content {
+    transition: block-size 0.22s ease-out, content-visibility 0.22s ease-out allow-discrete;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  details.trace-item > summary .trace-chevron {
+    transition: none;
+  }
+}
+
+/* Responsive Gateway Logs Table */
+.table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  max-block-size: 20rem;
+  container-type: inline-size;
+}
+
+.gateway-table {
+  border-collapse: separate;
+  border-spacing: 0;
+  width: 100%;
+}
+
+.gateway-table thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+@container (width < 340px) {
+  .gateway-table,
+  .gateway-table thead,
+  .gateway-table tbody,
+  .gateway-table tr,
+  .gateway-table th,
+  .gateway-table td {
+    display: block;
+  }
+
+  .gateway-table thead {
+    display: none;
+  }
+
+  .gateway-table tbody tr {
+    margin-block-end: 0.625rem;
+    border: 1px solid rgb(51 65 85 / 0.7);
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.625rem;
+    background: rgb(15 23 42 / 0.75);
+  }
+
+  .gateway-table tbody td[data-label]::before {
+    content: attr(data-label) ": ";
+    color: rgb(148 163 184);
+    font-weight: 500;
+  }
+}
