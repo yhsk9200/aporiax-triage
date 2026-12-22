@@ -7,17 +7,18 @@ import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
 
+from backend.api.gateway import create_default_gateway, router as gateway_router
 from backend.config import get_settings, init_runtime_db
 
 logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
-    """Initialize stateless runtime SQLite database on application startup."""
+async def lifespan(app_instance: FastAPI):
+    """Initialize stateless runtime SQLite database and Model Gateway on startup."""
     settings = get_settings()
     try:
         init_runtime_db(
@@ -27,6 +28,7 @@ async def lifespan(_app: FastAPI):
         )
     except FileNotFoundError as exc:
         logger.warning("Runtime DB initialization skipped at startup: %s", exc)
+    app_instance.state.gateway = create_default_gateway()
     yield
 
 
@@ -36,6 +38,7 @@ app = FastAPI(
     description="AI Ops & Model Serving Incident Triage Agent Platform",
     lifespan=lifespan,
 )
+app.include_router(gateway_router)
 
 
 def _read_db_counts(db_path: Path) -> dict[str, int]:
@@ -91,7 +94,7 @@ def healthz() -> dict[str, object]:
 
 
 @app.get("/metrics", response_class=PlainTextResponse)
-def metrics() -> PlainTextResponse:
+def metrics(request: Request) -> PlainTextResponse:
     """Expose Prometheus text-format metrics for platform scraping."""
     settings = get_settings()
     db_path = Path(settings.runtime_db_path)
@@ -122,6 +125,9 @@ def metrics() -> PlainTextResponse:
         "# TYPE aporiax_triage_gateway_fallbacks_total counter",
         f"aporiax_triage_gateway_fallbacks_total {counts['gateway_fallbacks_total']}",
     ]
+    gateway = getattr(request.app.state, "gateway", None)
+    if gateway is not None:
+        lines.extend(gateway.get_prometheus_metrics())
     return PlainTextResponse(
         content="\n".join(lines) + "\n",
         media_type="text/plain; version=0.0.4; charset=utf-8",
