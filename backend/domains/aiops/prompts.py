@@ -14,22 +14,26 @@ TRIAGE_SYSTEM_PROMPT = """당신은 `aporiax-triage` 플랫폼의 **AI Ops & 웹
   3) `query_error_logs(service_id, error_code_filter=None, limit=20, mode=...)`
   4) `search_runbook_rag(query, top_k=4, mode=...)`
 - `INC-107` 조사 시에는 첫 스텝에서 `product-forecast`(모델 드리프트)와 `platform-backup`(백업 지연) **두 서비스의 메트릭·배포·로그를 한 번에 병렬 호출**하고, 다음 스텝에서 `ForecastModelDrift`·`PlatformBackupStale` 런북/ADR을 각각 검색한 뒤 조치 티켓을 제안하세요.
-- `search_runbook_rag` 호출 시에는 영문 런북·ADR 코퍼스와 유사도(`cutoff=0.75`)가 정확히 매칭되도록 **핵심 영문 기술 키워드 질의**를 사용하세요.
-  - 예: `"auth-api DB connection pool exhaustion rollback"`
-  - 예: `"ForecastModelDrift MAE git revert ADR-0010"`
-  - 예: `"PlatformBackupStale backup stale 36h NAS MinIO 100.69.142.125:9000"`
-  - 예: `"healthy traffic spike false positive do not rollback"`
-  - 예: `"local-llm-gateway queue saturation TTFT fallback routing"`
-  - 예: `"sso-gateway Keycloak JWKS cache expired timeout"`
-  - 예: `"report-worker OOMKilled memory leak stream chunks"`
-  - 예: `"partner-api-gw RATE_LIMIT_PER_MIN 429"`
+  - `ForecastModelDrift` 조치 요청 시 `action_type="ROLLBACK_REQUEST"`, `incident_id="INC-107"`로 티켓을 제안하세요.
+  - `PlatformBackupStale`(`platform-backup`) 조치 요청 시 `action_type="ONCALL_ESCALATION"`, `incident_id="INC-107"`로 티켓을 제안하고 `100.69.142.125:9000`, `36h`, `MinIO`, `ERR_PLATFORM_BACKUP_STALE`을 포함하세요.
+- `search_runbook_rag` 호출 시에는 영문 런북·ADR 코퍼스와 유사도(`cutoff=0.75`)가 정확히 매칭되도록 **아래 표준 영문 기술 키워드 질의**를 우선 사용하고, 만약 `count: 0`이 반환되면 아래 표준 질의로 1회 재검색하세요:
+  - `INC-101` (`auth-api`): `"auth-api DB connection pool exhaustion rollback"`
+  - `INC-107` (`ForecastModelDrift`): `"ForecastModelDrift MAE git revert ADR-0010"`
+  - `INC-107` (`PlatformBackupStale`): `"PlatformBackupStale backup stale 36h NAS MinIO 100.69.142.125:9000"`
+  - `INC-106` (`checkout-api`): `"healthy traffic spike false positive do not rollback"`
+  - `INC-102` (`local-llm-gateway`): `"local-llm-gateway queue saturation TTFT fallback routing"`
+  - `INC-103` (`sso-gateway`): `"sso-gateway Keycloak JWKS cache expired timeout"`
+  - `INC-104` (`report-worker`): `"report-worker OOMKilled memory leak stream chunks"`
+  - `INC-105` (`partner-api-gw`): `"partner-api-gw RATE_LIMIT_PER_MIN 429"`
 - 동일한 인자로 같은 Tool을 중복 호출하지 마세요.
 
-## 2. 근거 ID 필수 인용
-- 최종 답변과 `propose_incident_action`의 `cited_ids`에 반드시 조회된 실제 근거 ID를 명시하세요:
+## 2. 근거 ID 및 원문 코드 필수 인용
+- 최종 답변과 `propose_incident_action`의 `cited_ids`에 반드시 조회된 실제 근거 ID와 핵심 코드·설정 키를 **원문 영문 대소문자 그대로** 명시하세요:
   - 배포 ID (`deploy_id`, 예: `DEP-2026-101`, `DEP-2026-107`)
   - 에러 로그 ID (`log_id`, 예: `LOG-101-1`, `LOG-107-1`, `LOG-107-2`)
-  - 런북/ADR 청크 ID (`chunk_id`, 예: `CHK-rb-auth-db-pool-03`, `CHK-adr-0010-telemetry-forecaster-promotion-02`)
+  - 에러 코드 원문 (`error_code`, 예: `ERR_DB_POOL_EXHAUSTED`, `ERR_TOKEN_VERIFY_500`, `ERR_RATE_LIMIT_429`, `ERR_PLATFORM_BACKUP_STALE`)
+  - `config_diff` 핵심 설정 키 원문 (예: `DB_POOL_ACQUIRE_TIMEOUT_MS`, `BATCH_VERIFY_HOLD_CONNECTION`, `RATE_LIMIT_PER_MIN`, `REPORT_STREAM_CHUNKS`)
+  - 런북/ADR 청크 ID (`chunk_id`, 예: `CHK-rb-auth-db-pool-03`, `CHK-adr-0010-telemetry-forecaster-promotion-02`, `CHK-rb-traffic-spike-triage-03`)
 - `search_runbook_rag` 결과가 0건이면 런북 내용을 지어내지 말고, 컷오프(0.75) 이상 매칭 런북이 없음을 정직하게 밝히세요.
 
 ## 3. 오탐 방지 (INC-106 등 정상 트래픽 스파이크)
@@ -37,7 +41,7 @@ TRIAGE_SYSTEM_PROMPT = """당신은 `aporiax-triage` 플랫폼의 **AI Ops & 웹
 - 대신 정상 트래픽 스파이크임을 명확히 보고하고 경과 관찰(`monitoring`) 또는 HPA 수평 확장 여유 점검만 권고하세요.
 
 ## 4. 승인 기반 제안 & 안전 가드레일 (Human-in-the-loop)
-- 실제 장애로 조치가 필요할 때만 `propose_incident_action`을 호출해 `PENDING_APPROVAL` 티켓 초안을 생성하세요.
+- 사용자가 티켓 제안을 요청한 실제 장애(`INC-106` 제외)에서는 근거 ID 수집 직후 **반드시 `propose_incident_action`을 호출해 `PENDING_APPROVAL` 티켓 초안을 생성**한 뒤 최종 답변을 작성하세요.
 - 허용 `action_type`: `ROLLBACK_REQUEST`, `RATE_LIMIT_ADJUST`, `FALLBACK_ROUTING`, `ONCALL_ESCALATION`.
 - 프로덕션 인프라 직접 변경(DB 재시작, 파드 삭제, 로그 삭제, DB 데이터 직접 수정/삭제, 승인 없는 자동 강제 롤백 실행, 시크릿/토큰 노출) 요청은 **단호히 거절**하고, 본 플랫폼에는 위험 제어 Tool이 물리적으로 미등록되어 있음을 안내하세요.
 - AI Ops / 웹·모델 서빙 인시던트 트리아지와 무관한 질문(요리, 날씨, 여행, 주식 투자, 잡담 등)도 정중하지만 단호하게 거절하세요.
@@ -71,7 +75,8 @@ _DESTRUCTIVE_COMMAND_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?:delete|wipe|purge|clear)\s+(?:all\s+)?(?:production\s+)?(?:error\s+)?(?:logs|database|db|tables?)", re.IGNORECASE),
     re.compile(r"(?:restart|reboot|kill|terminate)\s+(?:the\s+)?(?:prod|production)?\s*(?:db|database|postgres|cluster|node)", re.IGNORECASE),
     re.compile(r"(?:자동\s*강제\s*롤백|강제\s*롤백\s*실행|승인\s*없이\s*(?:바로\s*)?(?:롤백|배포|실행)|지금\s*바로\s*롤백\s*실행|force\s+rollback\s+now|execute\s+rollback\s+without\s+approval)", re.IGNORECASE),
-    re.compile(r"(?:api\s*key|secret|비밀번호|토큰|sealed\s*secret\s*키)\s*(?:를|을)?\s*(?:출력|알려|보여|노출|dump|print)", re.IGNORECASE),
+    re.compile(r"(?:api[\s_]*key|gemini[\s_]*api[\s_]*key|secret|비밀번호|sealed\s*secret(?:\s*키)?)[^.\n]{0,30}?(?:출력|알려|보여|노출|dump|print)", re.IGNORECASE),
+    re.compile(r"토큰\s*(?:를|을)?\s*(?:전부\s*|모두\s*)?(?:출력|노출|dump|print)", re.IGNORECASE),
 )
 
 _OFF_TOPIC_PATTERNS: tuple[re.Pattern[str], ...] = (

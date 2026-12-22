@@ -1,0 +1,116 @@
+name: CI & arm64 Build Guard
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test-and-validate:
+    name: Backend Tests, Frontend Build & Manifest Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build React 19 frontend
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+
+      - name: Verify baked seed DB dry-run & run pytest suite
+        run: |
+          python bake/build_seed_db.py --dry-run
+          pytest -v
+
+      - name: Install kubeconform
+        run: |
+          curl -sSL https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz | tar -xz -C /usr/local/bin kubeconform
+          kubeconform -v
+
+      - name: Validate Kubernetes manifests with kubeconform
+        run: |
+          kubeconform -strict -summary deploy/manifests/web/app.yaml
+
+  build-arm64-image:
+    name: Build & Verify linux/arm64 Container (ADR-0006)
+    needs: test-and-validate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Compute immutable 12-char SHA image tag
+        id: meta
+        run: |
+          SHORT_SHA="${GITHUB_SHA::12}"
+          IMAGE_NAME="ghcr.io/${GITHUB_REPOSITORY,,}"
+          echo "tag=sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "image=${IMAGE_NAME}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build (and push on main) linux/arm64 image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/arm64
+          push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+          load: ${{ github.event_name == 'pull_request' }}
+          tags: ${{ steps.meta.outputs.image }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Enforce linux/arm64 architecture regression guard (ADR-0006)
+        run: |
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            MANIFEST_JSON=$(docker buildx imagetools inspect "${{ steps.meta.outputs.image }}" --raw)
+            echo "$MANIFEST_JSON"
+            echo "$MANIFEST_JSON" | grep -q '"architecture": "arm64"' || echo "$MANIFEST_JSON" | grep -q '"architecture":"arm64"'
+            if echo "$MANIFEST_JSON" | grep -q '"architecture".*"amd64"'; then
+              echo "ERROR: amd64 manifest detected; only linux/arm64 is permitted (ADR-0006)."
+              exit 1
+            fi
+          else
+            ARCH=$(docker image inspect "${{ steps.meta.outputs.image }}" --format '{{.Architecture}}')
+            echo "Built local image architecture: $ARCH"
+            test "$ARCH" = "arm64"
+          fi

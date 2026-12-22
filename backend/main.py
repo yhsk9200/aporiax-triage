@@ -12,6 +12,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.api.agent import router as agent_router
+from backend.api.eval import router as eval_router
 from backend.api.gateway import create_default_gateway, router as gateway_router
 from backend.api.incidents import create_default_live_clients, router as incidents_router
 from backend.config import get_settings, init_runtime_db
@@ -45,6 +46,7 @@ app = FastAPI(
 app.include_router(gateway_router)
 app.include_router(incidents_router)
 app.include_router(agent_router)
+app.include_router(eval_router)
 
 
 def _read_db_counts(db_path: Path) -> dict[str, int]:

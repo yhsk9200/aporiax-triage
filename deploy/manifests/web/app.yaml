@@ -1,0 +1,166 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: aporiax-triage
+  namespace: product-triage
+  labels:
+    app.kubernetes.io/name: aporiax-triage
+    app.kubernetes.io/part-of: aporiax
+automountServiceAccountToken: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aporiax-triage
+  namespace: product-triage
+  labels:
+    app.kubernetes.io/name: aporiax-triage
+    app.kubernetes.io/part-of: aporiax
+spec:
+  replicas: 1
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: aporiax-triage
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: aporiax-triage
+        app.kubernetes.io/part-of: aporiax
+    spec:
+      serviceAccountName: aporiax-triage
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: aporiax-triage
+          # Immutable SHA image tag (updated by CI / ArgoCD; :latest is prohibited)
+          image: ghcr.io/yhsk9200/aporiax-triage:sha-000000000000
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8000
+              protocol: TCP
+          env:
+            - name: APP_MODE
+              value: "drill"
+            - name: BAKED_DB_PATH
+              value: "/app/baked/triage_seed.sqlite"
+            - name: RUNTIME_DB_PATH
+              value: "/tmp/triage_runtime.sqlite"
+            - name: OLLAMA_BASE_URL
+              value: "http://aporiax-lab:11434"
+            - name: OLLAMA_MODEL
+              value: "gemma4:12b"
+            - name: OLLAMA_EMBED_MODEL
+              value: "nomic-embed-text"
+            - name: GEMINI_MODEL
+              value: "gemini-2.5-flash"
+            - name: GEMINI_FALLBACK_MODEL
+              value: "gemini-2.5-pro"
+            - name: RAG_SIMILARITY_CUTOFF
+              value: "0.75"
+            - name: AGENT_MAX_STEPS
+              value: "5"
+            - name: MAX_CONCURRENT
+              value: "3"
+            - name: MAX_QUEUE_SIZE
+              value: "12"
+            - name: QUEUE_TIMEOUT_MS
+              value: "3000"
+            - name: TCP_HEALTHCHECK_TIMEOUT_SEC
+              value: "1.5"
+            - name: GEMINI_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: triage-gemini-secret
+                  key: GEMINI_API_KEY
+                  optional: true
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+          volumeMounts:
+            - name: runtime-tmp
+              mountPath: /tmp
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 15
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: runtime-tmp
+          emptyDir:
+            sizeLimit: 64Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: aporiax-triage
+  namespace: product-triage
+  labels:
+    app.kubernetes.io/name: aporiax-triage
+    app.kubernetes.io/part-of: aporiax
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: aporiax-triage
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: aporiax-triage
+  namespace: product-triage
+  labels:
+    app.kubernetes.io/name: aporiax-triage
+    app.kubernetes.io/part-of: aporiax
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  tls:
+    - hosts:
+        - triage.aporiax.duckdns.org
+      secretName: aporiax-triage-tls
+  rules:
+    - host: triage.aporiax.duckdns.org
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: aporiax-triage
+                port:
+                  name: http
