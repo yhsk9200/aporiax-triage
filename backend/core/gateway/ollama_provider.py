@@ -171,6 +171,7 @@ class OllamaProvider(ModelProvider):
         *,
         timeout_sec: float = 60.0,
         healthcheck_timeout_sec: float = 1.5,
+        think: bool | None = False,
         model_aliases: dict[str, str] | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -181,6 +182,7 @@ class OllamaProvider(ModelProvider):
         self._default_model = self._resolve_model(model)
         self.timeout_sec = timeout_sec
         self.healthcheck_timeout_sec = healthcheck_timeout_sec
+        self.think = think
         self._transport = transport
 
     @property
@@ -241,6 +243,9 @@ class OllamaProvider(ModelProvider):
         }
         if request.tools:
             payload["tools"] = _to_ollama_tools(request.tools)
+        think_override = request.metadata.get("think", self.think)
+        if think_override is not None:
+            payload["think"] = bool(think_override)
 
         url = f"{self.base_url}/api/chat"
         allowed_tools = {t.name for t in request.tools}

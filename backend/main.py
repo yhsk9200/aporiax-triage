@@ -10,7 +10,9 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
 
+from backend.api.agent import router as agent_router
 from backend.api.gateway import create_default_gateway, router as gateway_router
+from backend.api.incidents import create_default_live_clients, router as incidents_router
 from backend.config import get_settings, init_runtime_db
 
 logger = logging.getLogger(__name__)
@@ -29,6 +31,7 @@ async def lifespan(app_instance: FastAPI):
     except FileNotFoundError as exc:
         logger.warning("Runtime DB initialization skipped at startup: %s", exc)
     app_instance.state.gateway = create_default_gateway()
+    app_instance.state.live_clients = create_default_live_clients()
     yield
 
 
@@ -39,6 +42,8 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.include_router(gateway_router)
+app.include_router(incidents_router)
+app.include_router(agent_router)
 
 
 def _read_db_counts(db_path: Path) -> dict[str, int]:

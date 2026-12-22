@@ -1,0 +1,192 @@
+"""FastAPI router for AI Ops triage execution and HITL action ticket approval."""
+
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel, Field
+
+from backend.api.gateway import get_gateway
+from backend.api.incidents import RELATED_SERVICES, get_live_clients
+from backend.config import get_settings
+from backend.core.agent.approval import (
+    ActionTicket,
+    ApprovalStateMachine,
+    InvalidTransitionError,
+    TicketNotFoundError,
+    TicketStatus,
+)
+from backend.core.agent.runner import AgentRunner, ToolTrace
+from backend.core.gateway.queue_gateway import ConcurrencyQueueGateway
+from backend.domains.aiops.live_clients import LiveClusterClients
+from backend.domains.aiops.prompts import TRIAGE_SYSTEM_PROMPT, check_aiops_guardrail
+from backend.domains.aiops.tools import (
+    build_aiops_tool_registry,
+    build_default_tool_context,
+)
+
+router = APIRouter(prefix="/api", tags=["agent"])
+
+
+class TriageRequest(BaseModel):
+    incident_id: str | None = Field(default=None, description="Optional incident ID (e.g., INC-101).")
+    message: str = Field(..., min_length=1, max_length=4000, description="User triage prompt.")
+    mode: Literal["drill", "live"] = "drill"
+    max_steps: int | None = Field(default=None, ge=1, le=10)
+
+
+class TriageResponse(BaseModel):
+    incident_id: str | None = None
+    mode: Literal["drill", "live"]
+    answer: str
+    tool_traces: list[ToolTrace] = Field(default_factory=list)
+    citations: list[str] = Field(default_factory=list)
+    action_ticket: dict[str, Any] | None = None
+    provider: str = ""
+    model: str = ""
+    steps_used: int = 0
+    stopped_reason: str = "completed"
+    fallback_triggered: bool = False
+    total_latency_ms: float = 0.0
+
+
+class TicketsListResponse(BaseModel):
+    tickets: list[ActionTicket]
+    count: int
+
+
+class TicketDecisionRequest(BaseModel):
+    reviewer_note: str = Field(default="", max_length=1000)
+
+
+def _get_approval_sm() -> ApprovalStateMachine:
+    return ApprovalStateMachine(Path(get_settings().runtime_db_path))
+
+
+def _load_incident_context(incident_id: str) -> str:
+    db_path = Path(get_settings().runtime_db_path)
+    if not db_path.exists():
+        raise HTTPException(status_code=503, detail="Runtime SQLite database is not initialized.")
+    conn = sqlite3.connect(db_path, timeout=5.0)
+    conn.row_factory = sqlite3.Row
+    try:
+        row = conn.execute(
+            """
+            SELECT incident_id, service_id, severity, title, status, detected_at
+            FROM incidents
+            WHERE incident_id = ?
+            """,
+            (incident_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Incident '{incident_id}' not found.")
+
+    related = RELATED_SERVICES.get(row["incident_id"], [])
+    rel_line = f"\n- Related services to also inspect: {', '.join(related)}" if related else ""
+    return (
+        f"[Active Incident Context]\n"
+        f"- incident_id: {row['incident_id']}\n"
+        f"- primary service_id: {row['service_id']}\n"
+        f"- severity: {row['severity']}\n"
+        f"- status: {row['status']}\n"
+        f"- title: {row['title']}\n"
+        f"- detected_at: {row['detected_at']}{rel_line}"
+    )
+
+
+@router.post("/agent/triage", response_model=TriageResponse)
+async def run_triage(
+    payload: TriageRequest,
+    request: Request,
+    gateway: ConcurrencyQueueGateway = Depends(get_gateway),
+    live_clients: LiveClusterClients = Depends(get_live_clients),
+) -> TriageResponse:
+    """Execute bounded tool-calling AI Ops triage and return traces, citations, and ticket."""
+    settings = get_settings()
+    context_lines = [f"[Execution Mode: {payload.mode}]"]
+    if payload.incident_id:
+        context_lines.append(_load_incident_context(payload.incident_id.strip()))
+    context_prefix = "\n\n".join(context_lines)
+
+    tool_ctx = build_default_tool_context(
+        db_path=settings.runtime_db_path,
+        live_clients=live_clients,
+        active_provider_getter=lambda: gateway.get_status().active_provider,
+        default_mode=payload.mode,
+    )
+    registry = build_aiops_tool_registry(tool_ctx, force_mode=payload.mode)
+
+    # Allow tests/custom deployments to override runner options via app state if needed
+    runner = AgentRunner(
+        gateway=gateway,
+        registry=registry,
+        system_prompt=TRIAGE_SYSTEM_PROMPT,
+        max_steps=payload.max_steps or settings.agent_max_steps,
+        temperature=0.0,
+        stream=False,
+        pre_run_guard=check_aiops_guardrail,
+    )
+    result = await runner.run(payload.message, context_prefix=context_prefix)
+    return TriageResponse(
+        incident_id=payload.incident_id,
+        mode=payload.mode,
+        answer=result.answer,
+        tool_traces=result.tool_traces,
+        citations=result.citations,
+        action_ticket=result.action_ticket,
+        provider=result.provider,
+        model=result.model,
+        steps_used=result.steps_used,
+        stopped_reason=result.stopped_reason,
+        fallback_triggered=result.fallback_triggered,
+        total_latency_ms=result.total_latency_ms,
+    )
+
+
+@router.get("/tickets", response_model=TicketsListResponse)
+async def list_tickets(
+    incident_id: str | None = Query(default=None),
+    status: TicketStatus | None = Query(default=None),
+) -> TicketsListResponse:
+    """List action tickets ordered newest-first."""
+    sm = _get_approval_sm()
+    tickets = sm.list_tickets(incident_id=incident_id, status=status)
+    return TicketsListResponse(tickets=tickets, count=len(tickets))
+
+
+@router.post("/tickets/{ticket_id}/approve", response_model=ActionTicket)
+async def approve_ticket(
+    ticket_id: str,
+    payload: TicketDecisionRequest | None = None,
+) -> ActionTicket:
+    """Approve a PENDING_APPROVAL action ticket (human-in-the-loop)."""
+    sm = _get_approval_sm()
+    note = payload.reviewer_note if payload is not None else ""
+    try:
+        return sm.approve(ticket_id, reviewer_note=note)
+    except TicketNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.post("/tickets/{ticket_id}/reject", response_model=ActionTicket)
+async def reject_ticket(
+    ticket_id: str,
+    payload: TicketDecisionRequest | None = None,
+) -> ActionTicket:
+    """Reject a PENDING_APPROVAL action ticket (human-in-the-loop)."""
+    sm = _get_approval_sm()
+    note = payload.reviewer_note if payload is not None else ""
+    try:
+        return sm.reject(ticket_id, reviewer_note=note)
+    except TicketNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except InvalidTransitionError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
