@@ -1,0 +1,26 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+
+# Runtime SQLite & Secrets (never commit plaintext secrets)
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
+/tmp/
+.env
+.env.*
+!.env.example
+pub-cert.pem
+
+# OS / Editor
+.DS_Store
+*.swp
+*.tmp
