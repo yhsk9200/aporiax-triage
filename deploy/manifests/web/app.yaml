@@ -86,8 +86,6 @@ spec:
               value: "http://platform-monitoring-promet-prometheus.platform-monitoring.svc.cluster.local:9090"
             - name: ALERTMANAGER_URL
               value: "http://platform-monitoring-promet-alertmanager.platform-monitoring.svc.cluster.local:9093"
-            - name: ARGOCD_URL
-              value: "http://argocd-server.argocd.svc.cluster.local"
             - name: GEMINI_API_KEY
               valueFrom:
                 secretKeyRef:

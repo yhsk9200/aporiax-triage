@@ -7,6 +7,7 @@ import inspect
 import json
 import math
 import sqlite3
+import ssl
 from pathlib import Path
 from typing import Any
 
@@ -471,6 +472,168 @@ async def test_live_mode_out_of_cluster_graceful_degradation_and_connected(tmp_p
     assert m_on["status"] == "OK" and m_on["summary"]["avg_rps"] == 12.5
     assert d_on["status"] == "OK" and d_on["deployments"][0]["version"] == "e7b2019f4410"
     assert l_on["status"] == "OK" and l_on["logs"][0]["error_code"] == "ForecastModelDrift"
+
+
+_TEST_K8S_CA_PEM = """-----BEGIN CERTIFICATE-----
+MIICqDCCAZACCQDGhZ5wUH5vWzANBgkqhkiG9w0BAQsFADAWMRQwEgYDVQQDDAt0
+ZXN0LWs4cy1jYTAeFw0yNjEyMjMxNjU3MDNaFw0zNjEyMjAxNjU3MDNaMBYxFDAS
+BgNVBAMMC3Rlc3QtazhzLWNhMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKC
+AQEA51WNbFImaG4zrC9FPWT4PS81TbIErtwC36aobb0x7FP52KoBzHzTx5G9CUWi
+0pvNJs0HutAwepTRhBnO2agMy4p28WyGnOzH/W27nSXkhuX3u6Wta+gfbhYGkw91
+ShpjNJnkeNx1j9eaNiE6GnUhPIiLfoNfhKLkFsYrlvsUPqMonAAiL/GpiAOyh6kn
+sSZhoj1BBj2Fi9PJnd2+dTrDLmI094YfiTurcdWWtUsWZXS+HwyD+DO9NyI1myLr
+N1NZBj7YJniExmhEseyMuzaQYayXynsOPc5tVfv1fcUipc3NxXH9N6jusFsalBkz
+o3uL7cciWsbL1aTfV3WV37fdHQIDAQABMA0GCSqGSIb3DQEBCwUAA4IBAQAU16oa
+5OhnlSsUZT/SasCtAarGJd2SWkVehQ/Y37ojxNfxFvG1v2A2pBGyE+SRiS8+zmyl
+yYl6jCfKN1pm0ZqKgDLVn1iRQVXl2ZQRTjnrXEywEDL2cl2atfr3SuMgjgotkTPH
+k6CAlhrAIEDmmdqocTR1bb1A5JeSkGhoNvDY27WdXd1rTaX2l7xY9pR9XJ+kcmSU
+0QfNeSNiLx48hrtU6/LzRkZxB9L7i+PKh7WWKWtAqEcGED+e79Yo9fIbTbtUtVg2
+otozebBCEjGJJqnX8U14waSD7hAAxWlRgCQjqozxvRf9gMGXKJiM5vvjLyeaT2wr
+M3EYTPatAza96GlI
+-----END CERTIFICATE-----
+"""
+
+
+async def test_argocd_in_cluster_k8s_api_mode_ca_verified_and_token_rotation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sa_dir = tmp_path / "serviceaccount"
+    sa_dir.mkdir(parents=True, exist_ok=True)
+    token_file = sa_dir / "token"
+    ca_file = sa_dir / "ca.crt"
+    token_file.write_text("sa-token-v1\n", encoding="utf-8")
+    ca_file.write_text(_TEST_K8S_CA_PEM, encoding="utf-8")
+
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "10.43.0.1")
+    monkeypatch.setenv("KUBERNETES_SERVICE_PORT", "443")
+
+    seen_requests: list[tuple[str, str | None]] = []
+    seen_verify_args: list[Any] = []
+    orig_create_ctx = ssl.create_default_context
+
+    def spy_create_ctx(*args: Any, **kwargs: Any) -> ssl.SSLContext:
+        ctx = orig_create_ctx(*args, **kwargs)
+        seen_verify_args.append((kwargs.get("cafile"), ctx))
+        return ctx
+
+    monkeypatch.setattr(ssl, "create_default_context", spy_create_ctx)
+
+    app_list_payload = {
+        "apiVersion": "argoproj.io/v1alpha1",
+        "kind": "ApplicationList",
+        "items": [
+            {
+                "metadata": {"name": "product-forecast", "namespace": "argocd"},
+                "status": {
+                    "sync": {"status": "Synced", "revision": "1111aaaa2222"},
+                    "health": {"status": "Healthy"},
+                    "history": [
+                        {"revision": "0000ffff9999", "deployedAt": "2026-12-22T01:00:00Z"},
+                        {"revision": "1111aaaa2222", "deployedAt": "2026-12-23T02:00:00Z"},
+                    ],
+                },
+            },
+            {
+                "metadata": {"name": "product-triage-web", "namespace": "argocd"},
+                "status": {
+                    "sync": {"status": "Synced", "revision": "3333bbbb4444"},
+                    "health": {"status": "Healthy"},
+                    "history": [
+                        {"revision": "2222eeee1111", "deployedAt": "2026-12-23T01:00:00Z"},
+                        {"revision": "3333bbbb4444", "deployedAt": "2026-12-23T03:00:00Z"},
+                    ],
+                },
+            },
+            {
+                "metadata": {"name": "platform-backup", "namespace": "argocd"},
+                "status": {
+                    "sync": {"status": "Synced", "revision": "5555cccc6666"},
+                    "health": {"status": "Healthy"},
+                    "history": [],
+                },
+            },
+        ],
+    }
+
+    def k8s_handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append((str(request.url), request.headers.get("Authorization")))
+        if str(request.url).endswith("/-/ready"):
+            return httpx.Response(200, text="ok")
+        if "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications" in str(request.url):
+            return httpx.Response(200, json=app_list_payload)
+        return httpx.Response(404)
+
+    clients = LiveClusterClients(
+        prometheus_url="http://prom.cluster.local:9090",
+        alertmanager_url="http://am.cluster.local:9093",
+        k8s_sa_dir=sa_dir,
+        timeout_sec=0.5,
+        transport=httpx.MockTransport(k8s_handler),
+    )
+
+    # 1. check_health uses K8s API ?limit=1, CA context, and fresh token v1
+    cluster = await clients.get_cluster_status()
+    assert cluster["overall_status"] == "Connected"
+    assert cluster["available_components"] == 3
+    argo_health = cluster["components"]["argocd"]
+    assert argo_health["available"] is True
+    assert argo_health["status"] == "Connected"
+    assert (
+        argo_health["endpoint"]
+        == "k8s-api://10.43.0.1:443/apis/argoproj.io/v1alpha1/namespaces/argocd/applications"
+    )
+    assert (
+        "https://10.43.0.1/apis/argoproj.io/v1alpha1/namespaces/argocd/applications?limit=1",
+        "Bearer sa-token-v1",
+    ) in seen_requests
+    assert seen_verify_args and seen_verify_args[0][0] == str(ca_file)
+    assert isinstance(seen_verify_args[0][1], ssl.SSLContext)
+
+    # 2. Rotate token on disk and verify get_recent_deployments reads rotated token v2
+    token_file.write_text("sa-token-v2", encoding="utf-8")
+    deps_forecast = await clients.argocd.get_recent_deployments("product-forecast")
+    assert deps_forecast["status"] == "OK"
+    assert deps_forecast["count"] == 1
+    assert deps_forecast["deployments"][0]["app_name"] == "product-forecast"
+    assert deps_forecast["deployments"][0]["version"] == "1111aaaa2222"
+    assert (
+        "https://10.43.0.1/apis/argoproj.io/v1alpha1/namespaces/argocd/applications",
+        "Bearer sa-token-v2",
+    ) in seen_requests
+
+    # 3. Substring match for product-triage and fallback when empty / unmatched
+    deps_triage = await clients.argocd.get_recent_deployments("product-triage")
+    assert deps_triage["count"] == 1
+    assert deps_triage["deployments"][0]["app_name"] == "product-triage-web"
+
+    deps_all = await clients.argocd.get_recent_deployments("")
+    assert deps_all["count"] == 3
+
+    deps_fallback = await clients.argocd.get_recent_deployments("unmatched-service")
+    assert deps_fallback["status"] == "OK"
+    assert deps_fallback["count"] == 3
+
+    # 4. Explicit k8s_api_url works even without KUBERNETES_SERVICE_HOST, and corrupt CA fails closed
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
+    explicit_clients = LiveClusterClients(
+        prometheus_url="http://prom.cluster.local:9090",
+        alertmanager_url="http://am.cluster.local:9093",
+        k8s_sa_dir=sa_dir,
+        k8s_api_url="https://k8s.internal.local:6443",
+        timeout_sec=0.5,
+        transport=httpx.MockTransport(k8s_handler),
+    )
+    explicit_health = await explicit_clients.argocd.check_health()
+    assert explicit_health["available"] is True
+    assert (
+        explicit_health["endpoint"]
+        == "k8s-api://k8s.internal.local:6443/apis/argoproj.io/v1alpha1/namespaces/argocd/applications"
+    )
+
+    ca_file.write_text("not-a-valid-pem-certificate", encoding="utf-8")
+    bad_ca_health = await explicit_clients.argocd.check_health()
+    assert bad_ca_health["available"] is False
+    assert bad_ca_health["status"] == UNAVAILABLE_STATUS
 
 
 async def test_agent_runner_duplicate_blocking_max_steps_and_unregistered_block(tmp_path: Path) -> None:
