@@ -45,6 +45,7 @@ class TriageResponse(BaseModel):
     tool_traces: list[ToolTrace] = Field(default_factory=list)
     citations: list[str] = Field(default_factory=list)
     action_ticket: dict[str, Any] | None = None
+    action_tickets: list[dict[str, Any]] = Field(default_factory=list)
     provider: str = ""
     model: str = ""
     steps_used: int = 0
@@ -140,6 +141,7 @@ async def run_triage(
         tool_traces=result.tool_traces,
         citations=result.citations,
         action_ticket=result.action_ticket,
+        action_tickets=result.action_tickets,
         provider=result.provider,
         model=result.model,
         steps_used=result.steps_used,

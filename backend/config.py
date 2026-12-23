@@ -60,7 +60,7 @@ class Settings(BaseSettings):
     # Cloud Gemini Fallback
     gemini_api_key: str | None = None
     gemini_model: str = "gemini-2.5-flash"
-    gemini_fallback_model: str = "gemini-2.5-pro"
+    gemini_fallback_model: str = "gemini-2.5-flash"
     gemini_embed_model: str = "gemini-embedding-001"
 
     # Concurrency Queue Gateway & Circuit Breaker
@@ -68,6 +68,7 @@ class Settings(BaseSettings):
     max_queue_size: int = 12
     queue_timeout_ms: int = 3000
     tcp_healthcheck_timeout_sec: float = 1.5
+    circuit_cooldown_sec: float = 15.0
 
     # RAG & Agent Loop Guardrails
     rag_similarity_cutoff: float = 0.75

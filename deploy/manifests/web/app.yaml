@@ -67,7 +67,7 @@ spec:
             - name: GEMINI_MODEL
               value: "gemini-2.5-flash"
             - name: GEMINI_FALLBACK_MODEL
-              value: "gemini-2.5-pro"
+              value: "gemini-2.5-flash"
             - name: RAG_SIMILARITY_CUTOFF
               value: "0.75"
             - name: AGENT_MAX_STEPS
@@ -80,6 +80,8 @@ spec:
               value: "3000"
             - name: TCP_HEALTHCHECK_TIMEOUT_SEC
               value: "1.5"
+            - name: CIRCUIT_COOLDOWN_SEC
+              value: "15.0"
             - name: GEMINI_API_KEY
               valueFrom:
                 secretKeyRef:

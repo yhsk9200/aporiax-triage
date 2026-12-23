@@ -610,3 +610,46 @@ async def test_gateway_fastapi_endpoints_and_15_concurrent_load_test(tmp_path: P
             assert "aporiax_triage_gateway_queue_wait_ms_bucket" in mt.text
     finally:
         app.state.gateway = prev_gw
+
+
+@pytest.mark.asyncio
+async def test_circuit_breaker_cooldown_skips_probe_while_open_and_recovers_half_open(
+    tmp_path: Path,
+) -> None:
+    db_path = tmp_path / "cb_cooldown.sqlite"
+    primary = MockProvider(name="ollama", model="gemma4:12b", healthy=False, latency_sec=0.01)
+    fallback = MockProvider(name="gemini", model="gemini-2.5-flash", healthy=True, latency_sec=0.01)
+    gw = ConcurrencyQueueGateway(
+        primary=primary,
+        fallback=fallback,
+        max_concurrent=2,
+        max_queue_size=4,
+        queue_timeout_ms=500,
+        circuit_cooldown_sec=15.0,
+        db_path=db_path,
+    )
+
+    req1 = GatewayRequest(messages=[ChatMessage(role="user", content="ping 1")])
+    resp1 = await gw.generate(req1)
+    assert resp1.provider == "gemini"
+    assert resp1.metrics.fallback_triggered is True
+    assert resp1.metrics.fallback_reason == "MAC_HOST_UNREACHABLE"
+    assert gw.circuit_state == "OPEN"
+    assert primary.health_check_count == 1
+
+    # Second request during cooldown skips TCP probe entirely and goes straight to fallback
+    req2 = GatewayRequest(messages=[ChatMessage(role="user", content="ping 2")])
+    resp2 = await gw.generate(req2)
+    assert resp2.provider == "gemini"
+    assert resp2.metrics.fallback_triggered is True
+    assert gw.circuit_state == "OPEN"
+    assert primary.health_check_count == 1
+
+    # Once cooldown expires and primary recovers, probe transitions OPEN -> HALF_OPEN -> CLOSED
+    primary.healthy = True
+    gw._circuit_open_until = time.monotonic() - 1.0
+    resp3 = await gw.generate(GatewayRequest(messages=[ChatMessage(role="user", content="ping 3")]))
+    assert resp3.provider == "ollama"
+    assert resp3.metrics.fallback_triggered is False
+    assert gw.circuit_state == "CLOSED"
+    assert primary.health_check_count == 2

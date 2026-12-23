@@ -51,6 +51,7 @@ class AgentRunResult(BaseModel):
     tool_traces: list[ToolTrace] = Field(default_factory=list)
     citations: list[str] = Field(default_factory=list)
     action_ticket: dict[str, Any] | None = None
+    action_tickets: list[dict[str, Any]] = Field(default_factory=list)
     provider: str = ""
     model: str = ""
     steps_used: int = 0
@@ -219,6 +220,7 @@ class AgentRunner:
                     tool_traces=[],
                     citations=[],
                     action_ticket=None,
+                    action_tickets=[],
                     provider=self.gateway.primary.name,
                     model=self.gateway.primary.default_model,
                     steps_used=0,
@@ -241,6 +243,7 @@ class AgentRunner:
         tool_traces: list[ToolTrace] = []
         citations: list[str] = []
         action_ticket: dict[str, Any] | None = None
+        action_tickets: list[dict[str, Any]] = []
         seen_calls: set[tuple[str, str]] = set()
         fallback_triggered = False
         last_provider = ""
@@ -272,6 +275,7 @@ class AgentRunner:
                     tool_traces=tool_traces,
                     citations=citations,
                     action_ticket=action_ticket,
+                    action_tickets=action_tickets,
                     provider=last_provider,
                     model=last_model,
                     steps_used=steps_used,
@@ -297,7 +301,9 @@ class AgentRunner:
                 tool_traces.append(trace)
                 _merge_unique(citations, trace.cited_ids)
                 if created_ticket is not None:
-                    action_ticket = created_ticket
+                    action_tickets.append(created_ticket)
+                    if action_ticket is None:
+                        action_ticket = created_ticket
                 if was_dup:
                     duplicate_detected = True
 
@@ -329,6 +335,7 @@ class AgentRunner:
                     tool_traces=tool_traces,
                     citations=citations,
                     action_ticket=action_ticket,
+                    action_tickets=action_tickets,
                     provider=synth_provider or last_provider,
                     model=synth_model or last_model,
                     steps_used=steps_used,
@@ -353,6 +360,7 @@ class AgentRunner:
             tool_traces=tool_traces,
             citations=citations,
             action_ticket=action_ticket,
+            action_tickets=action_tickets,
             provider=synth_provider or last_provider,
             model=synth_model or last_model,
             steps_used=steps_used,

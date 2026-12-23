@@ -174,15 +174,51 @@ def embed_gemini_single(
 ) -> list[float]:
     """Embed a single document chunk using Google Gemini Embedding API."""
     url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:embedContent"
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
     payload = {
         "model": f"models/{model}",
         "content": {"parts": [{"text": text}]},
         "taskType": "RETRIEVAL_DOCUMENT",
     }
     with httpx.Client(timeout=timeout) as client:
-        resp = client.post(url, params={"key": api_key}, json=payload)
+        resp = client.post(url, headers=headers, json=payload)
         resp.raise_for_status()
         return resp.json()["embedding"]["values"]
+
+
+def embed_gemini_batch(
+    texts: Sequence[str],
+    *,
+    api_key: str,
+    model: str = "gemini-embedding-001",
+    timeout: float = 60.0,
+) -> list[list[float]]:
+    """Embed all chunks in a single Gemini batchEmbedContents call, falling back to single."""
+    if not texts:
+        return []
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:batchEmbedContents"
+    headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
+    payload = {
+        "requests": [
+            {
+                "model": f"models/{model}",
+                "content": {"parts": [{"text": t}]},
+                "taskType": "RETRIEVAL_DOCUMENT",
+            }
+            for t in texts
+        ]
+    }
+    with httpx.Client(timeout=timeout) as client:
+        resp = client.post(url, headers=headers, json=payload)
+        if resp.status_code == 200:
+            embeddings = resp.json().get("embeddings")
+            if isinstance(embeddings, list) and len(embeddings) == len(texts):
+                return [item["values"] for item in embeddings]
+
+    return [
+        embed_gemini_single(t, api_key=api_key, model=model, timeout=timeout)
+        for t in texts
+    ]
 
 
 def populate_database(
@@ -225,14 +261,11 @@ def populate_database(
         resolved_gemini_model = gemini_model or settings.gemini_embed_model
         gemini_vectors = []
         if resolved_gemini_key:
-            for c in chunks:
-                gemini_vectors.append(
-                    embed_gemini_single(
-                        c.embed_input,
-                        api_key=resolved_gemini_key,
-                        model=resolved_gemini_model,
-                    )
-                )
+            gemini_vectors = embed_gemini_batch(
+                [c.embed_input for c in chunks],
+                api_key=resolved_gemini_key,
+                model=resolved_gemini_model,
+            )
         else:
             gemini_vectors = [None for _ in chunks]
 

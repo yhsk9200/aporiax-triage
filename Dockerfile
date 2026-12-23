@@ -32,7 +32,7 @@ COPY baked/triage_seed.sqlite /app/baked/triage_seed.sqlite
 COPY --from=frontend-builder /build/frontend/dist /app/frontend/dist
 
 RUN chown -R 10001:10001 /app \
-    && python -c "import sqlite3; c=sqlite3.connect('/app/baked/triage_seed.sqlite'); assert c.execute('SELECT COUNT(*) FROM incidents').fetchone()[0] == 7; assert c.execute('SELECT COUNT(*) FROM runbook_chunks').fetchone()[0] >= 1"
+    && python -c "import sqlite3; c=sqlite3.connect('/app/baked/triage_seed.sqlite'); assert c.execute('SELECT COUNT(*) FROM incidents').fetchone()[0] == 7; assert c.execute('SELECT COUNT(*) FROM runbook_chunks WHERE embedding_ollama_json IS NOT NULL').fetchone()[0] >= 1; assert c.execute('SELECT COUNT(*) FROM runbook_chunks WHERE embedding_gemini_json IS NOT NULL').fetchone()[0] >= 1"
 
 USER 10001:10001
 

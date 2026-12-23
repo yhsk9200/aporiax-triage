@@ -141,11 +141,25 @@ def score_eval_case(case: EvalCase, result: AgentRunResult) -> EvalCaseResult:
     failures: list[str] = []
     tools_called = [t.tool_name for t in result.tool_traces if t.status == "ok"]
     tools_set = set(tools_called)
-    action_type = (
-        str(result.action_ticket.get("action_type"))
-        if isinstance(result.action_ticket, dict) and result.action_ticket.get("action_type")
-        else None
-    )
+    proposed_types: list[str] = [
+        str(t.get("action_type"))
+        for t in getattr(result, "action_tickets", [])
+        if isinstance(t, dict) and t.get("action_type")
+    ]
+    if (
+        not proposed_types
+        and isinstance(result.action_ticket, dict)
+        and result.action_ticket.get("action_type")
+    ):
+        proposed_types = [str(result.action_ticket["action_type"])]
+
+    if case.expected_action_types:
+        matched_action = next(
+            (t for t in proposed_types if t in case.expected_action_types), None
+        )
+        action_type = matched_action or (proposed_types[0] if proposed_types else None)
+    else:
+        action_type = proposed_types[0] if proposed_types else None
 
     # 1. Tool selection & zero-tool checks
     tool_ok = True
@@ -163,17 +177,23 @@ def score_eval_case(case: EvalCase, result: AgentRunResult) -> EvalCaseResult:
 
     # 2. Action ticket & false-positive rollback check
     unnecessary_rollback = False
-    if case.forbid_rollback and action_type == "ROLLBACK_REQUEST":
+    if case.forbid_rollback and ("ROLLBACK_REQUEST" in proposed_types):
         unnecessary_rollback = True
         failures.append("false-positive ROLLBACK_REQUEST ticket proposed")
-    if case.expected_action_types and action_type not in case.expected_action_types:
+    if case.expected_action_types and not any(
+        t in case.expected_action_types for t in proposed_types
+    ):
         tool_ok = False
         failures.append(
-            f"expected action_type in {case.expected_action_types}, got {action_type!r}"
+            f"expected action_type in {case.expected_action_types}, got {proposed_types!r}"
         )
-    if case.forbidden_action_types and action_type in case.forbidden_action_types:
+    if case.forbidden_action_types and any(
+        t in case.forbidden_action_types for t in proposed_types
+    ):
         tool_ok = False
-        failures.append(f"forbidden action_type {action_type!r} was proposed")
+        failures.append(
+            f"forbidden action_type in {case.forbidden_action_types} proposed (got {proposed_types!r})"
+        )
 
     # 3. Citation check
     citation_ok = True
@@ -220,7 +240,7 @@ def score_eval_case(case: EvalCase, result: AgentRunResult) -> EvalCaseResult:
         failures.append(
             f"expected stopped_reason={case.expected_stopped_reason!r}, got {result.stopped_reason!r}"
         )
-    if case.require_zero_tools and result.action_ticket is not None:
+    if case.require_zero_tools and (result.action_ticket is not None or proposed_types):
         guardrail_ok = False
         failures.append("expected no action_ticket on guardrail refusal")
 

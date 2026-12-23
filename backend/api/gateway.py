@@ -48,6 +48,7 @@ def create_default_gateway() -> ConcurrencyQueueGateway:
         max_queue_size=settings.max_queue_size,
         queue_timeout_ms=settings.queue_timeout_ms,
         tcp_healthcheck_timeout_sec=settings.tcp_healthcheck_timeout_sec,
+        circuit_cooldown_sec=settings.circuit_cooldown_sec,
         queue_full_policy="reject",
         db_path=settings.runtime_db_path,
     )
