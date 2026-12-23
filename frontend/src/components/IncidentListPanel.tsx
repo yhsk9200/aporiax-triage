@@ -15,6 +15,7 @@ import type {
   LiveAlertsResponse,
   MttrSummary,
 } from "../types/api";
+import { TermTooltip } from "./TermTooltip";
 
 interface IncidentListPanelProps {
   mode: AppMode;
@@ -38,6 +39,27 @@ const STATUS_BADGE: Record<string, string> = {
   open: "border-rose-500/30 bg-rose-950/60 text-rose-200",
   monitoring: "border-cyan-500/30 bg-cyan-950/60 text-cyan-200",
   resolved: "border-emerald-500/30 bg-emerald-950/60 text-emerald-200",
+};
+
+const SEVERITY_LABEL: Record<string, string> = {
+  critical: "치명",
+  high: "높음",
+  warning: "주의",
+  medium: "보통",
+  info: "정보",
+  low: "낮음",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  open: "진행 중",
+  monitoring: "관찰 중",
+  resolved: "해결됨",
+};
+
+const CLUSTER_STATUS_LABEL: Record<string, string> = {
+  "Unavailable (Out-of-Cluster)": "클러스터 외부 실행 중",
+  Connected: "클러스터 연결됨",
+  Degraded: "일부 연결 지연",
 };
 
 export function IncidentListPanel({
@@ -66,7 +88,7 @@ export function IncidentListPanel({
 
   return (
     <aside
-      aria-label="인시던트 목록 및 MTTR 지표"
+      aria-label="장애 목록 및 복구 목표"
       className="flex h-full flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/75"
     >
       {/* Panel Header */}
@@ -74,7 +96,12 @@ export function IncidentListPanel({
         <div className="flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-sm font-semibold text-slate-100">
             <Flame className="h-4 w-4 text-rose-400" aria-hidden="true" />
-            <span>인시던트 &amp; MTTR 지표</span>
+            <span>장애 목록 &amp; 복구 목표</span>
+            <TermTooltip
+              term="MTTR"
+              description="평균 장애 복구 시간(Mean Time To Recovery). AI 원인 역추적으로 기존 수동 45분을 3분으로 단축하는 것이 목표입니다."
+              align="left"
+            />
           </h2>
           <span className="rounded bg-slate-800 px-2 py-0.5 font-mono text-[11px] text-slate-300">
             {filteredIncidents.length}/{incidents.length}건
@@ -86,7 +113,7 @@ export function IncidentListPanel({
           <div className="flex items-center justify-between text-[11px] font-medium text-cyan-300">
             <span className="inline-flex items-center gap-1">
               <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-              MTTR 단축 목표
+              평균 복구 시간(MTTR) 단축 목표
             </span>
             <span className="rounded-full bg-cyan-500/15 px-2 py-0.5 font-mono text-cyan-200">
               -{mttrSummary.estimated_reduction_pct}%
@@ -104,7 +131,7 @@ export function IncidentListPanel({
             </span>
           </div>
           <p className="mt-1 text-[11px] text-slate-400">
-            결정론적 이상 감지 + Tool-Calling 원인 역추적 · 근거 자동 인용
+            임계치 기반 이상 감지 · AI 자동 원인 분석 · 근거 자동 인용
           </p>
         </div>
 
@@ -124,7 +151,7 @@ export function IncidentListPanel({
                     : "bg-slate-800/70 text-slate-400 hover:text-slate-200"
                 }`}
               >
-                {sev === "all" ? "전체 심각도" : sev.toUpperCase()}
+                {sev === "all" ? "전체 심각도" : (SEVERITY_LABEL[sev] ?? sev.toUpperCase())}
               </button>
             ))}
           </div>
@@ -141,7 +168,7 @@ export function IncidentListPanel({
                     : "bg-slate-800/50 text-slate-400 hover:text-slate-200"
                 }`}
               >
-                {st === "all" ? "전체 상태" : st}
+                {st === "all" ? "전체 상태" : (STATUS_LABEL[st] ?? st)}
               </button>
             ))}
           </div>
@@ -154,10 +181,12 @@ export function IncidentListPanel({
           <div className="flex items-center justify-between text-xs font-medium">
             <span className="inline-flex items-center gap-1.5 text-emerald-300">
               <Radio className="h-3.5 w-3.5" aria-hidden="true" />
-              Live Alertmanager 피드
+              실시간 경보 피드(Alertmanager)
             </span>
             <span className="font-mono text-[11px] text-slate-400">
-              {clusterStatus?.badge ?? "Unavailable (Out-of-Cluster)"}
+              {CLUSTER_STATUS_LABEL[clusterStatus?.badge ?? "Unavailable (Out-of-Cluster)"] ??
+                clusterStatus?.badge ??
+                "클러스터 외부 실행 중"}
             </span>
           </div>
           {liveAlerts && liveAlerts.status !== "OK" ? (
@@ -225,14 +254,14 @@ export function IncidentListPanel({
                       {inc.incident_id}
                     </span>
                     <span
-                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ${sevClass}`}
+                      className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${sevClass}`}
                     >
-                      {inc.severity}
+                      {SEVERITY_LABEL[inc.severity] ?? inc.severity}
                     </span>
                     <span
                       className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${statusClass}`}
                     >
-                      {inc.status}
+                      {STATUS_LABEL[inc.status] ?? inc.status}
                     </span>
                   </div>
                   {(inc.pending_tickets_count ?? 0) > 0 && (
@@ -260,7 +289,7 @@ export function IncidentListPanel({
                         정상 범위 (오탐 점검)
                       </span>
                     )}
-                    <span className="text-slate-500">기준 {inc.mttr_baseline_min}m</span>
+                    <span className="text-slate-500">기준 {inc.mttr_baseline_min}분</span>
                   </div>
                 </div>
 

@@ -1,5 +1,12 @@
 import { Activity, Cloud, Cpu, RefreshCw, Server } from "lucide-react";
 import type { AppMode, ClusterStatusResponse } from "../types/api";
+import { TermTooltip } from "./TermTooltip";
+
+const CLUSTER_STATUS_LABEL: Record<string, string> = {
+  "Unavailable (Out-of-Cluster)": "클러스터 외부 실행 중",
+  Connected: "클러스터 연결됨",
+  Degraded: "일부 연결 지연",
+};
 
 interface TopHeaderProps {
   mode: AppMode;
@@ -18,6 +25,10 @@ export function TopHeader({
 }: TopHeaderProps) {
   const overall = clusterStatus?.overall_status ?? "Unavailable (Out-of-Cluster)";
   const badgeText = clusterStatus?.badge ?? "Unavailable (Out-of-Cluster)";
+  const displayBadgeText =
+    CLUSTER_STATUS_LABEL[badgeText] ??
+    CLUSTER_STATUS_LABEL[overall] ??
+    badgeText;
   const isConnected = overall === "Connected";
   const isDegraded = overall === "Degraded";
 
@@ -49,11 +60,11 @@ export function TopHeader({
                 aporiax-triage
               </h1>
               <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-cyan-300">
-                AI Ops Console
+                AI 운영 콘솔
               </span>
             </div>
             <p className="text-xs text-slate-400">
-              Web/MSA &amp; LLM Serving Root-Cause Triage Agent
+              웹·MSA 및 AI 모델 서빙 장애 원인 분석 콘솔
             </p>
           </div>
         </div>
@@ -68,6 +79,7 @@ export function TopHeader({
             type="button"
             onClick={() => onModeChange("drill")}
             aria-pressed={mode === "drill"}
+            title="사전 베이킹된 7대 장애 시나리오를 결정론적으로 재현합니다"
             className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
               mode === "drill"
                 ? "bg-cyan-500/20 text-cyan-200 ring-1 ring-cyan-400/40"
@@ -75,12 +87,13 @@ export function TopHeader({
             }`}
           >
             <Cpu className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Drill Mode (INC-101~107)</span>
+            <span>모의 장애 훈련 (INC-101~107)</span>
           </button>
           <button
             type="button"
             onClick={() => onModeChange("live")}
             aria-pressed={mode === "live"}
+            title="실제 K8s 클러스터의 Prometheus·Alertmanager·ArgoCD 상태를 조회합니다"
             className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
               mode === "live"
                 ? "bg-emerald-500/20 text-emerald-200 ring-1 ring-emerald-400/40"
@@ -88,7 +101,7 @@ export function TopHeader({
             }`}
           >
             <Cloud className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Live Cluster Mode (Prometheus/ArgoCD)</span>
+            <span>실시간 클러스터 연동</span>
           </button>
         </div>
 
@@ -96,11 +109,11 @@ export function TopHeader({
         <div className="flex flex-wrap items-center gap-2.5">
           <div
             className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-xs font-medium ${badgeStyles}`}
-            title="Kubernetes Cluster Integration Status (Prometheus / Alertmanager / ArgoCD)"
+            title="Kubernetes 클러스터 연동 상태 (Prometheus / Alertmanager / ArgoCD)"
           >
             <span className={`h-2 w-2 rounded-full ${dotStyles}`} aria-hidden="true" />
             <Server className="h-3.5 w-3.5 opacity-80" aria-hidden="true" />
-            <span className="font-semibold">{badgeText}</span>
+            <span className="font-semibold">{displayBadgeText}</span>
             {Object.keys(components).length > 0 && (
               <span className="hidden border-l border-current/25 pl-2 font-mono text-[11px] opacity-85 xl:inline">
                 {Object.entries(components)
@@ -108,6 +121,11 @@ export function TopHeader({
                   .join(" · ")}
               </span>
             )}
+            <TermTooltip
+              term="클러스터 연동 상태"
+              description="현재 K8s 클러스터 외부(로컬)에서 실행 중이어서 실시간 Prometheus/ArgoCD 대신 모의 장애 훈련 데이터로 안전하게 동작합니다."
+              align="right"
+            />
           </div>
 
           <button

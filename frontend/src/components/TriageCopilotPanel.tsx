@@ -21,6 +21,7 @@ import type {
   IncidentDetailResponse,
   ToolTrace,
 } from "../types/api";
+import { TermTooltip } from "./TermTooltip";
 
 interface TriageCopilotPanelProps {
   mode: AppMode;
@@ -53,6 +54,34 @@ const TICKET_STATUS_STYLE: Record<ActionTicket["status"], string> = {
   REJECTED: "border-rose-500/50 bg-rose-500/15 text-rose-200",
 };
 
+const TICKET_STATUS_LABEL: Record<ActionTicket["status"], string> = {
+  PENDING_APPROVAL: "승인 대기",
+  APPROVED: "승인 완료",
+  REJECTED: "반려됨",
+};
+
+const ACTION_TYPE_LABEL: Record<string, string> = {
+  ROLLBACK_REQUEST: "롤백 요청",
+  RATE_LIMIT_ADJUST: "호출 제한 조정",
+  FALLBACK_ROUTING: "클라우드 우회 전환",
+  ONCALL_ESCALATION: "온콜 담당자 에스컬레이션",
+};
+
+const TRACE_STATUS_LABEL: Record<ToolTrace["status"], string> = {
+  ok: "정상",
+  blocked_duplicate: "중복 차단",
+  blocked_unregistered: "미등록 차단",
+  validation_error: "입력 오류",
+  error: "오류",
+};
+
+const STOPPED_REASON_LABEL: Record<string, string> = {
+  completed: "분석 완료",
+  guardrail_refusal: "안전 정책 차단",
+  duplicate_blocked: "중복 호출 차단",
+  max_steps: "최대 단계 도달",
+};
+
 function CitationBadges({ citations }: { citations: string[] }) {
   if (!citations.length) return null;
   return (
@@ -60,6 +89,11 @@ function CitationBadges({ citations }: { citations: string[] }) {
       <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
         <FileText className="h-3 w-3 text-cyan-400" aria-hidden="true" />
         근거 인용:
+        <TermTooltip
+          term="근거 ID"
+          description="AI가 지어내지 않고 실제 배포(DEP), 에러 로그(LOG), 운영 런북(CHK)에서 직접 확인한 출처 ID입니다."
+          align="left"
+        />
       </span>
       {citations.map((cid) => (
         <span
@@ -93,13 +127,18 @@ function ToolTraceAccordion({ traces }: { traces: ToolTrace[] }) {
   return (
     <section
       id={sectionId}
-      aria-label="실시간 Tool Trace"
+      aria-label="AI 도구 실행 이력"
       className="mt-2.5 rounded-lg border border-slate-800 bg-slate-950/80 p-2.5"
     >
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200">
           <Wrench className="h-3.5 w-3.5 text-cyan-400" aria-hidden="true" />
-          실시간 Tool Trace ({traces.length} steps)
+          AI 도구 실행 이력 ({traces.length}단계)
+          <TermTooltip
+            term="Tool Trace"
+            description="AI가 장애 원인을 찾기 위해 실제로 호출한 읽기 전용 조회 도구와 소요 시간(ms) 기록입니다."
+            align="left"
+          />
         </span>
         <button
           type="button"
@@ -133,7 +172,7 @@ function ToolTraceAccordion({ traces }: { traces: ToolTrace[] }) {
                     aria-hidden="true"
                   />
                   <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                    Step {trace.step}
+                    {trace.step}단계
                   </span>
                   <span className="truncate font-mono font-semibold text-cyan-300">
                     {trace.tool_name}
@@ -143,7 +182,7 @@ function ToolTraceAccordion({ traces }: { traces: ToolTrace[] }) {
                   <span
                     className={`rounded border px-1.5 py-0.5 font-mono text-[10px] ${TRACE_STATUS_STYLE[trace.status]}`}
                   >
-                    {trace.status}
+                    {TRACE_STATUS_LABEL[trace.status] ?? trace.status}
                   </span>
                   <span className="font-mono text-[11px] text-slate-400">
                     {trace.latency_ms.toFixed(1)} ms
@@ -154,7 +193,7 @@ function ToolTraceAccordion({ traces }: { traces: ToolTrace[] }) {
               <div className="space-y-2 border-t border-slate-800/80 px-3 py-2 text-xs">
                 <div>
                   <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Arguments
+                    입력 인자
                   </div>
                   <pre className="overflow-x-auto rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[11px] text-slate-200">
                     {JSON.stringify(trace.args, null, 2)}
@@ -162,7 +201,7 @@ function ToolTraceAccordion({ traces }: { traces: ToolTrace[] }) {
                 </div>
                 <div>
                   <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                    Result Summary
+                    조회 결과 요약
                   </div>
                   <p className="whitespace-pre-wrap break-words rounded border border-slate-800 bg-slate-950 p-2 font-mono text-[11px] text-slate-300">
                     {trace.result_summary}
@@ -205,14 +244,21 @@ function ActionTicketCard({
             {ticket.ticket_id}
           </span>
           <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[11px] text-cyan-300">
-            {ticket.action_type}
+            {ACTION_TYPE_LABEL[ticket.action_type] ?? ticket.action_type}
           </span>
         </div>
-        <span
-          className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${TICKET_STATUS_STYLE[ticket.status]}`}
-        >
-          {ticket.status}
-        </span>
+        <div className="flex items-center gap-1.5">
+          <span
+            className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-semibold ${TICKET_STATUS_STYLE[ticket.status]}`}
+          >
+            {TICKET_STATUS_LABEL[ticket.status] ?? ticket.status}
+          </span>
+          <TermTooltip
+            term="승인 대기 티켓"
+            description="AI는 프로덕션 인프라를 직접 변경하지 않고 초안만 작성합니다. 담당자가 [승인]을 눌러야 최종 확정됩니다."
+            align="right"
+          />
+        </div>
       </div>
 
       <p className="mt-2 text-xs leading-relaxed text-slate-200">
@@ -316,7 +362,7 @@ export function TriageCopilotPanel({
 
   return (
     <section
-      aria-label="AI Ops Triage Copilot"
+      aria-label="AI 장애 분석 어시스턴트"
       className="flex h-full flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/75"
     >
       {/* Selected Incident Context Banner */}
@@ -326,7 +372,7 @@ export function TriageCopilotPanel({
             <div className="flex flex-wrap items-center gap-2">
               <Bot className="h-4 w-4 text-cyan-400" aria-hidden="true" />
               <h2 className="text-sm font-semibold text-slate-100">
-                AI Ops Triage Copilot
+                AI 장애 분석 어시스턴트
               </h2>
               {inc && (
                 <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-xs font-bold text-cyan-200">
@@ -334,12 +380,12 @@ export function TriageCopilotPanel({
                 </span>
               )}
               <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                mode: {mode}
+                {mode === "drill" ? "모의 훈련" : "실시간 클러스터"}
               </span>
             </div>
 
             {loadingDetail && !inc ? (
-              <p className="mt-1.5 text-xs text-slate-400">인시던트 상세 로딩 중...</p>
+              <p className="mt-1.5 text-xs text-slate-400">장애 상세 정보 불러오는 중...</p>
             ) : inc ? (
               <>
                 <p className="mt-1 text-xs font-medium text-slate-200">{inc.title}</p>
@@ -351,13 +397,13 @@ export function TriageCopilotPanel({
                   </span>
                   <span>담당: {inc.owner_team}</span>
                   <span>
-                    SLO: err &lt; {inc.slo_error_rate}% · p95 &lt; {inc.slo_p95_ms}ms
+                    SLO 목표: 오류율 &lt; {inc.slo_error_rate}% · P95 &lt; {inc.slo_p95_ms}ms
                   </span>
                 </div>
               </>
             ) : (
               <p className="mt-1 text-xs text-slate-400">
-                좌측 패널에서 분석할 인시던트를 선택하세요.
+                좌측 패널에서 분석할 장애를 선택하세요.
               </p>
             )}
           </div>
@@ -373,7 +419,7 @@ export function TriageCopilotPanel({
             ) : (
               <Play className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>{running ? "트리아지 실행 중..." : "원클릭 자동 트리아지"}</span>
+            <span>{running ? "AI 원인 분석 중..." : "원클릭 자동 원인 분석"}</span>
           </button>
         </div>
 
@@ -381,13 +427,13 @@ export function TriageCopilotPanel({
         {detail && latestMetric && (
           <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
             <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">RPS</div>
+              <div className="text-[10px] text-slate-400">초당 요청(RPS)</div>
               <div className="font-mono text-xs font-semibold text-slate-100">
                 {latestMetric.rps}
               </div>
             </div>
             <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">Error %</div>
+              <div className="text-[10px] text-slate-400">오류율</div>
               <div
                 className={`font-mono text-xs font-semibold ${
                   latestMetric.error_rate_pct > 3 ? "text-rose-300" : "text-emerald-300"
@@ -397,7 +443,7 @@ export function TriageCopilotPanel({
               </div>
             </div>
             <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">P95 ms</div>
+              <div className="text-[10px] text-slate-400">P95 지연(ms)</div>
               <div
                 className={`font-mono text-xs font-semibold ${
                   latestMetric.p95_latency_ms > 2000 ? "text-rose-300" : "text-slate-100"
@@ -407,7 +453,7 @@ export function TriageCopilotPanel({
               </div>
             </div>
             <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">DB Pool</div>
+              <div className="text-[10px] text-slate-400">DB 풀 점유</div>
               <div
                 className={`font-mono text-xs font-semibold ${
                   latestMetric.db_pool_usage_pct > 80 ? "text-amber-300" : "text-slate-100"
@@ -417,7 +463,7 @@ export function TriageCopilotPanel({
               </div>
             </div>
             <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">Memory</div>
+              <div className="text-[10px] text-slate-400">메모리</div>
               <div
                 className={`font-mono text-xs font-semibold ${
                   latestMetric.memory_usage_pct > 85 ? "text-rose-300" : "text-slate-100"
@@ -427,7 +473,7 @@ export function TriageCopilotPanel({
               </div>
             </div>
             <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">Queue</div>
+              <div className="text-[10px] text-slate-400">대기열</div>
               <div className="font-mono text-xs font-semibold text-slate-100">
                 {latestMetric.queue_depth}
               </div>
@@ -517,7 +563,7 @@ export function TriageCopilotPanel({
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
                 <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                Human-in-the-loop 승인 티켓 ({tickets.length})
+                운영자 승인 조치 티켓 ({tickets.length})
               </h3>
               {ticketError && (
                 <span className="text-xs text-rose-300">{ticketError}</span>
@@ -541,11 +587,11 @@ export function TriageCopilotPanel({
           <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-6 text-center">
             <Sparkles className="mx-auto h-7 w-7 text-cyan-400/80" aria-hidden="true" />
             <h3 className="mt-2 text-sm font-semibold text-slate-200">
-              트리아지 Copilot 대기 중
+              AI 장애 분석 어시스턴트 대기 중
             </h3>
             <p className="mt-1 text-xs text-slate-400">
-              상단의 <strong className="text-cyan-300">[원클릭 자동 트리아지]</strong>를 누르거나 아래
-              질의 입력창에서 Tool-Calling Agent 루프를 실행하세요.
+              상단의 <strong className="text-cyan-300">[원클릭 자동 원인 분석]</strong>을 누르거나 아래
+              질의 입력창에서 AI 도구 기반 원인 분석을 실행하세요.
             </p>
             {quickPrompts.length > 0 && (
               <div className="mt-4 flex flex-wrap justify-center gap-1.5">
@@ -580,12 +626,12 @@ export function TriageCopilotPanel({
                     <div className="flex items-center gap-2 text-xs text-cyan-300">
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                       <span>
-                        AgentRunner(max_steps=5) 실행 중 — 메트릭 · 배포 · 로그 · RAG 런북 조회 중...
+                        AI 원인 분석 실행 중 — 메트릭 · 배포 · 로그 · 운영 런북 조회 중...
                       </span>
                     </div>
                   ) : turn.error ? (
                     <div className="rounded border border-rose-500/40 bg-rose-950/40 p-2.5 text-xs text-rose-200">
-                      트리아지 오류: {turn.error}
+                      원인 분석 오류: {turn.error}
                     </div>
                   ) : turn.response ? (
                     <div>
@@ -597,14 +643,15 @@ export function TriageCopilotPanel({
                             {turn.response.model || "default"}
                           </span>
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-slate-300">
-                            {turn.response.steps_used} steps
+                            {turn.response.steps_used}단계
                           </span>
                           <span className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-slate-300">
-                            {turn.response.stopped_reason}
+                            {STOPPED_REASON_LABEL[turn.response.stopped_reason] ??
+                              turn.response.stopped_reason}
                           </span>
                           {turn.response.fallback_triggered && (
                             <span className="rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-amber-200">
-                              Fallback Triggered
+                              클라우드 자동 우회
                             </span>
                           )}
                         </div>
