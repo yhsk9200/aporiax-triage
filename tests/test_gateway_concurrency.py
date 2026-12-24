@@ -27,7 +27,11 @@ from backend.core.gateway.base import (
     ToolCall,
     ToolDefinition,
 )
-from backend.core.gateway.gemini_provider import GeminiProvider
+from backend.core.gateway.gemini_provider import (
+    GeminiProvider,
+    _parse_gemini_parts,
+    _to_gemini_payload,
+)
 from backend.core.gateway.ollama_provider import OllamaProvider, parse_fallback_tool_calls
 from backend.core.gateway.queue_gateway import ConcurrencyQueueGateway
 from backend.main import app
@@ -653,3 +657,71 @@ async def test_circuit_breaker_cooldown_skips_probe_while_open_and_recovers_half
     assert resp3.metrics.fallback_triggered is False
     assert gw.circuit_state == "CLOSED"
     assert primary.health_check_count == 2
+
+
+def test_gemini_thought_signature_preservation_and_skip_fallback() -> None:
+    raw_response = {
+        "candidates": [
+            {
+                "finishReason": "STOP",
+                "content": {
+                    "parts": [
+                        {"text": "Internal chain-of-thought reasoning", "thought": True},
+                        {"text": "Checking service metrics now."},
+                        {
+                            "functionCall": {
+                                "name": "get_service_metrics",
+                                "args": {"service_id": "auth-api"},
+                            },
+                            "thoughtSignature": "sig-abc-123",
+                        },
+                        {
+                            "functionCall": {
+                                "name": "search_runbooks",
+                                "args": {"query": "db pool"},
+                            },
+                            "thought_signature": "  sig-snake-456  ",
+                        },
+                    ]
+                },
+            }
+        ]
+    }
+    texts, tool_calls, finish_reason = _parse_gemini_parts(raw_response)
+    assert finish_reason == "stop"
+    assert texts == ["Checking service metrics now."]
+    assert len(tool_calls) == 2
+    assert tool_calls[0].thought_signature == "sig-abc-123"
+    assert tool_calls[1].thought_signature == "sig-snake-456"
+
+    # Serialization echoes real thoughtSignature and emits skip sentinel when None
+    req = GatewayRequest(
+        messages=[
+            ChatMessage(role="user", content="Investigate INC-101"),
+            ChatMessage(
+                role="assistant",
+                content="",
+                tool_calls=[
+                    tool_calls[0],
+                    ToolCall(
+                        id="call-ollama-failover",
+                        name="get_recent_deployments",
+                        arguments={"service_id": "auth-api"},
+                        thought_signature=None,
+                    ),
+                ],
+            ),
+            ChatMessage(
+                role="tool",
+                name="get_service_metrics",
+                content=json.dumps({"error_rate_pct": 14.2}),
+            ),
+        ]
+    )
+    payload = _to_gemini_payload(req)
+    model_parts = payload["contents"][1]["parts"]
+    assert len(model_parts) == 2
+    assert model_parts[0]["functionCall"]["name"] == "get_service_metrics"
+    assert model_parts[0]["thoughtSignature"] == "sig-abc-123"
+    assert model_parts[1]["functionCall"]["name"] == "get_recent_deployments"
+    assert model_parts[1]["thoughtSignature"] == "skip_thought_signature_validator"

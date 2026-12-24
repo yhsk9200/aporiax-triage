@@ -88,6 +88,7 @@ class ToolCall(BaseModel):
     id: str = Field(default_factory=lambda: f"call-{uuid.uuid4().hex[:12]}")
     name: str
     arguments: dict[str, Any] = Field(default_factory=dict)
+    thought_signature: str | None = None
 
 
 class ChatMessage(BaseModel):

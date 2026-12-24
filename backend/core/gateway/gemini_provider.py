@@ -1,4 +1,4 @@
-"""Cloud Gemini REST fallback provider adapter (gemini-2.5-flash / gemini-2.5-pro)."""
+"""Cloud Gemini REST fallback provider adapter (gemini-3.5-flash-lite / gemini-3.5-flash)."""
 
 from __future__ import annotations
 
@@ -55,14 +55,14 @@ def _to_gemini_payload(request: GatewayRequest) -> dict[str, Any]:
             if msg.content:
                 parts.append({"text": msg.content})
             for tc in msg.tool_calls:
-                parts.append(
-                    {
-                        "functionCall": {
-                            "name": tc.name,
-                            "args": tc.arguments,
-                        }
-                    }
-                )
+                fc_part: dict[str, Any] = {
+                    "functionCall": {
+                        "name": tc.name,
+                        "args": tc.arguments,
+                    },
+                    "thoughtSignature": tc.thought_signature or "skip_thought_signature_validator",
+                }
+                parts.append(fc_part)
             if parts:
                 contents.append({"role": "model", "parts": parts})
         elif msg.role == "tool":
@@ -130,14 +130,16 @@ def _parse_gemini_parts(data: dict[str, Any]) -> tuple[list[str], list[ToolCall]
     for part in parts:
         if not isinstance(part, dict):
             continue
-        if isinstance(part.get("text"), str):
+        if isinstance(part.get("text"), str) and not part.get("thought"):
             texts.append(part["text"])
         if isinstance(part.get("functionCall"), dict):
             fc = part["functionCall"]
             name = fc.get("name")
             if isinstance(name, str) and name:
                 args = fc.get("args") if isinstance(fc.get("args"), dict) else {}
-                tool_calls.append(ToolCall(name=name, arguments=args))
+                raw_sig = part.get("thoughtSignature") or part.get("thought_signature")
+                sig = raw_sig.strip() if isinstance(raw_sig, str) and raw_sig.strip() else None
+                tool_calls.append(ToolCall(name=name, arguments=args, thought_signature=sig))
     return texts, tool_calls, finish_reason
 
 
@@ -147,9 +149,9 @@ class GeminiProvider(ModelProvider):
     def __init__(
         self,
         api_key: str | None = None,
-        model: str = "gemini-2.5-flash",
+        model: str = "gemini-3.5-flash-lite",
         *,
-        fallback_model: str = "gemini-2.5-pro",
+        fallback_model: str = "gemini-3.5-flash",
         base_url: str = "https://generativelanguage.googleapis.com/v1beta",
         timeout_sec: float = 45.0,
         allow_simulation: bool = False,
