@@ -158,10 +158,10 @@ spec:
   ingressClassName: traefik
   tls:
     - hosts:
-        - triage.aporiax.duckdns.org
+        - triage.aporiax.dev
       secretName: aporiax-triage-tls
   rules:
-    - host: triage.aporiax.duckdns.org
+    - host: triage.aporiax.dev
       http:
         paths:
           - path: /

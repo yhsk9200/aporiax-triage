@@ -2,7 +2,7 @@
 
 > **엔터프라이즈 웹/MSA 및 LLM 서빙 장애의 원인 역추적(Root-Cause Triage)과 승인 기반 완화(HITL)를 통해 평균 복구 시간(MTTR)을 45분 → 3분으로 단축하는 Stateless AI Agent 플랫폼**
 
-`aporiax-triage`는 `gitops-infra` OCI arm64 단일 노드 K3s(2 OCPU / 12GB) 클러스터의 4번째 격리 제품 테넌트(`namespace: product-triage`, URL: `https://triage.aporiax.duckdns.org`)로 온보딩되도록 설계된 풀스택 AI Ops 플랫폼입니다.
+`aporiax-triage`는 `gitops-infra` OCI arm64 단일 노드 K3s(2 OCPU / 12GB) 클러스터의 4번째 격리 제품 테넌트(`namespace: product-triage`, URL: `https://triage.aporiax.dev`)로 온보딩되도록 설계된 풀스택 AI Ops 플랫폼입니다.
 
 ---
 

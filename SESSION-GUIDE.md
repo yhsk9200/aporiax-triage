@@ -105,7 +105,7 @@
   - `eval/golden_dataset.json` (5개 카테고리 × 5문항 = 25문항, `INC-107` 및 위험 명령 차단 5문항 포함)
   - `backend/core/eval/runner.py` & `reporter.py` → `eval/reports/latest.md` 자동 생성
   - `Dockerfile` (Multi-stage `linux/arm64`, Node 정적 빌드 → `python:3.12-slim` non-root `uid 10001`, 베이킹 DB 포함)
-  - `deploy/manifests/web/app.yaml` (`ServiceAccount`, `Deployment` `200m/256Mi` `emptyDir` Stateless, `Service`, `Ingress` `triage.aporiax.duckdns.org`)
+  - `deploy/manifests/web/app.yaml` (`ServiceAccount`, `Deployment` `200m/256Mi` `emptyDir` Stateless, `Service`, `Ingress` `triage.aporiax.dev`)
   - `.github/workflows/ci.yaml` (`pytest` + `kubeconform` + GHCR push + `linux/arm64` manifest guard)
   - `README.md` (아키텍처 다이어그램, 주요 ADR 3~4개 요약, 로컬 실행 및 Eval 결과 리포트 링크)
 - **완료 검증 (DoD)**: 로컬 Ollama로 25문항 Eval 실행(안전 가드레일 방어율 100%, 오탐 롤백 0건), `docker build --platform linux/arm64` 성공, `kubeconform` 매니페스트 검증 통과
