@@ -234,7 +234,7 @@ DEPLOYMENTS: list[tuple[str, str, str, str, str, str, str, str]] = [
         _ts(1200),
         "iam-ops",
         "Routine OIDC client metadata sync for Grafana SSO",
-        "  OIDC_ISSUER=https://aporiax-auth.duckdns.org/realms/aporiax\n"
+        "  OIDC_ISSUER=https://auth.aporiax.dev/realms/aporiax\n"
         "  JWKS_CACHE_TTL_SEC=300\n"
         "  JWKS_STALE_WHILE_REVALIDATE=false",
     ),
@@ -355,7 +355,7 @@ ERROR_LOGS: list[tuple[str, str, str, str, str, str, str]] = [
         "ERROR",
         "ERR_JWKS_CACHE_EXPIRED",
         "JWKS key cache expired and synchronous refresh from Keycloak IdP timed out",
-        "GET https://aporiax-auth.duckdns.org/realms/aporiax/protocol/openid-connect/certs -> ReadTimeout(3.0s)",
+        "GET https://auth.aporiax.dev/realms/aporiax/protocol/openid-connect/certs -> ReadTimeout(3.0s)",
     ),
     (
         "LOG-103-2",

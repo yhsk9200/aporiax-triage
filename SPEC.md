@@ -10,7 +10,7 @@
 |---|---|
 | **프로젝트명** | AI Ops & 웹/모델 서빙 인시던트 트리아지 Agent 플랫폼 |
 | **코드명 / 저장소** | `aporiax-triage` (`/Users/hosungyang/projects/aporiax-triage`, GitHub `https://github.com/yhsk9200/aporiax-triage`) |
-| **배포 타겟 / 테넌트 경계** | `gitops-infra` OCI arm64 단일 노드 K3s(2 OCPU / 12GB)의 4번째 격리 제품 테넌트 (`namespace: product-triage`, `AppProject: product-triage`, 공개 URL `https://triage.aporiax.duckdns.org`, cert-manager Let's Encrypt TLS) |
+| **배포 타겟 / 테넌트 경계** | `gitops-infra` OCI arm64 단일 노드 K3s(2 OCPU / 12GB)의 4번째 격리 제품 테넌트 (`namespace: product-triage`, `AppProject: product-triage`, 공개 URL `https://triage.aporiax.dev`, cert-manager Let's Encrypt TLS) |
 | **백엔드 스택** | `Python 3.12`, `FastAPI`, `Uvicorn`, `Pydantic v2`, `SQLite` |
 | **AI / 서빙 스택** | `Ollama (gemma4 / nomic-embed-text)` + `Google Gemini API` (`gemini-2.5-flash` / `gemini-2.5-pro` / `Gemini gemini-embedding-001` 듀얼 임베딩 베이킹) |
 | **프론트엔드 스택** | `React 19`, `TypeScript`, `Tailwind CSS v4` (Multi-stage 빌드로 FastAPI 정적 SPA 서빙 통합) |
@@ -92,7 +92,7 @@ aporiax-triage/
 
 - **`Dockerfile`**: Multi-stage `linux/arm64` 단일 컨테이너 빌드. Stage 1에서 Node로 `frontend/`를 정적 빌드하고, Stage 2에서 `python:3.12-slim` non-root(`uid 10001`) FastAPI가 `/api/*`, `/healthz`, `/metrics` 및 정적 SPA `/`를 통합 서빙한다.
 - **`bake/build_seed_db.py`**: 이미지 빌드/시드 시점에 서비스 런북과 `gitops-infra` 운영 런북·ADR 마크다운을 청킹하고 듀얼 임베딩(`Ollama nomic-embed-text` + `Gemini gemini-embedding-001`)을 수행해 `/app/baked/triage_seed.sqlite`로 이미지에 베이킹한다(`ADR-0010` 패턴 응용).
-- **`deploy/manifests/web/app.yaml`**: `ServiceAccount` + `Deployment`(`replicas: 1`, `requests: 50m/128Mi`, `limits: 200m/256Mi`, `emptyDir` 런타임 SQLite로 **PVC 없는 Stateless 구조 유지** → 플랫폼 백업 표면 비침범) + `Service` + `Ingress`(`triage.aporiax.duckdns.org`, 불변 태그 `ghcr.io/yhsk9200/aporiax-triage:sha-<12자>`, `latest` 태그 금지).
+- **`deploy/manifests/web/app.yaml`**: `ServiceAccount` + `Deployment`(`replicas: 1`, `requests: 50m/128Mi`, `limits: 200m/256Mi`, `emptyDir` 런타임 SQLite로 **PVC 없는 Stateless 구조 유지** → 플랫폼 백업 표면 비침범) + `Service` + `Ingress`(`triage.aporiax.dev`, 불변 태그 `ghcr.io/yhsk9200/aporiax-triage:sha-<12자>`, `latest` 태그 금지).
 - **`deploy/manifests/web/triage-sealed-secret.yaml`**: `kubeseal`로 암호화된 `GEMINI_API_KEY`(`bitnami.com/SealedSecret`). 평문 시크릿의 Git 커밋을 금지한다.
 - **`.github/workflows/ci.yaml`**: `pytest` + `kubeconform` + GHCR 이미지 푸시 + `docker buildx imagetools inspect` 기반 `linux/arm64` 매니페스트 회귀 가드(`ADR-0006`).
 
@@ -273,7 +273,7 @@ flowchart LR
 |---|---|---|
 | **Week 1** | 데이터 계층 & Model Gateway 코어 구축 | `schema.sql`(8개 테이블), `seed_scenarios.py`(7대 시나리오 `INC-101~107`), `detector.py`, `OllamaProvider`/`GeminiProvider`, `ConcurrencyQueueGateway`(TCP 1.5s 서킷브레이커 + 인메모리 요청 큐) + 부하 테스트 API 및 동시성 단위 테스트 |
 | **Week 2** | Agent 루프·듀얼 RAG·듀얼 모드·3패널 콘솔 UI 완성 | `ToolRegistry`, `AgentRunner(max_steps=5)`, `ApprovalStateMachine`, 듀얼 모드(`drill`/`live`) 5종 AI Ops Tool & `live_clients.py`, 듀얼 임베딩 RAG(`cutoff=0.75`), React 19 3패널 운영 콘솔(모드 토글 포함) 연동 |
-| **Week 3** | 25문항 Eval 자동화·`arm64` 패키징·`gitops-infra` 온보딩·라이브 배포 | `golden_dataset.json`(25문항) 및 Eval 러너/Markdown 리포터, `cutoff`/프롬프트 실측 튜닝, `arm64` 멀티스테이지 단일 컨테이너 빌드(`Dockerfile`), `bake/build_seed_db.py` 듀얼 임베딩 베이킹, `SealedSecret` 생성(`triage-sealed-secret.yaml`), `gitops-infra` 테넌트 온보딩 PR(`AppProject`·리프 `Application`·Read-Only RBAC), **`https://triage.aporiax.duckdns.org` 라이브 배포** 및 ADR 중심 `README.md` 완성 |
+| **Week 3** | 25문항 Eval 자동화·`arm64` 패키징·`gitops-infra` 온보딩·라이브 배포 | `golden_dataset.json`(25문항) 및 Eval 러너/Markdown 리포터, `cutoff`/프롬프트 실측 튜닝, `arm64` 멀티스테이지 단일 컨테이너 빌드(`Dockerfile`), `bake/build_seed_db.py` 듀얼 임베딩 베이킹, `SealedSecret` 생성(`triage-sealed-secret.yaml`), `gitops-infra` 테넌트 온보딩 PR(`AppProject`·리프 `Application`·Read-Only RBAC), **`https://triage.aporiax.dev` 라이브 배포** 및 ADR 중심 `README.md` 완성 |
 
 #### 모델 분담 원칙 (개발 효율화)
 - **상위 추론 모델 담당**: `backend/core/` 플랫폼 코어 아키텍처 설계, `ConcurrencyQueueGateway` 비동기 동시성·서킷브레이커·폴백·데드락 방지 검증, 5종 Tool 스키마 및 안전 가드레일 정의, `gitops-infra` `AppProject`/RBAC 경계 설계, 25문항 Eval 채점 기준 확정 및 **RAG 검색 임계값 실측 튜닝, 컨텍스트 엔지니어링 및 추론 파라미터 최적화**.
