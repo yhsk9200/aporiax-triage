@@ -149,25 +149,53 @@ export function GatewayMonitorPanel({
             </div>
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
-            <span>연결 제한 시간: {status?.tcp_healthcheck_timeout_sec ?? 1.5}초</span>
-            <span>
-              연결 상태:{" "}
-              <strong
-                className={
-                  status?.last_healthcheck_ok === false
-                    ? "text-rose-300"
-                    : "text-emerald-300"
-                }
-              >
-                {status?.last_healthcheck_ok === null
-                  ? "미실행"
-                  : status?.last_healthcheck_ok
-                    ? "연결됨"
-                    : "연결 불가"}
-              </strong>
-            </span>
-            <span>연속 실패: {status?.consecutive_failures ?? 0}</span>
+          <div className="mt-2 space-y-1 border-t border-slate-800/60 pt-2 text-[10px] text-slate-400">
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <span>
+                1순위(로컬 Mac):{" "}
+                <strong
+                  className={
+                    status?.last_healthcheck_ok == null
+                      ? "text-slate-300"
+                      : status.last_healthcheck_ok
+                        ? "text-emerald-300"
+                        : status.fallback_configured
+                          ? "text-amber-300"
+                          : "text-rose-300"
+                  }
+                >
+                  {status?.last_healthcheck_ok == null
+                    ? "미실행"
+                    : status.last_healthcheck_ok
+                      ? "연결됨"
+                      : "미연결 (슬립)"}
+                </strong>
+              </span>
+              <span>
+                예비(Gemini):{" "}
+                <strong
+                  className={
+                    !status?.fallback_configured
+                      ? "text-rose-300"
+                      : status.active_provider === "gemini" ||
+                          circuitState === "OPEN"
+                        ? "text-emerald-300 font-semibold"
+                        : "text-emerald-300"
+                  }
+                >
+                  {!status?.fallback_configured
+                    ? "미설정"
+                    : status.active_provider === "gemini" ||
+                        circuitState === "OPEN"
+                      ? "정상 우회 서빙 중"
+                      : "정상 대기"}
+                </strong>
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 text-slate-400">
+              <span>TCP 타임아웃: {status?.tcp_healthcheck_timeout_sec ?? 1.5}초</span>
+              <span>연속 실패: {status?.consecutive_failures ?? 0}</span>
+            </div>
           </div>
         </div>
 
