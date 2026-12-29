@@ -12,7 +12,6 @@ frontend/dist
 /tmp
 eval/reports
 tests
-SESSION-GUIDE.md
 SPEC.md
 README.md
 .DS_Store
