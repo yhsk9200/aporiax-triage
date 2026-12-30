@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { apiFetch } from "./apiClient";
 import type {
   AppMode,
@@ -24,6 +24,9 @@ export function useIncidents(mode: AppMode) {
   const [loadingList, setLoadingList] = useState<boolean>(true);
   const [loadingDetail, setLoadingDetail] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  const activeIncidentIdRef = useRef<string>(selectedIncidentId);
+  activeIncidentIdRef.current = selectedIncidentId;
 
   const refreshClusterStatus = useCallback(async () => {
     try {
@@ -56,32 +59,37 @@ export function useIncidents(mode: AppMode) {
       if (data.live_alerts) {
         setLiveAlerts(data.live_alerts);
       }
-      if (
-        data.incidents.length > 0 &&
-        !data.incidents.some((item) => item.incident_id === selectedIncidentId)
-      ) {
-        setSelectedIncidentId(data.incidents[0].incident_id);
-      }
+      setSelectedIncidentId((prev) =>
+        prev && !data.incidents.some((item) => item.incident_id === prev) ? "" : prev,
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load incidents");
     } finally {
       setLoadingList(false);
     }
-  }, [mode, selectedIncidentId]);
+  }, [mode]);
 
   const refreshDetail = useCallback(
     async (incidentId: string) => {
-      if (!incidentId) return;
+      if (!incidentId) {
+        setSelectedDetail(null);
+        setLoadingDetail(false);
+        return;
+      }
       setLoadingDetail(true);
       try {
         const detail = await apiFetch<IncidentDetailResponse>(
           `/api/incidents/${encodeURIComponent(incidentId)}?mode=${mode}`,
         );
+        if (activeIncidentIdRef.current !== incidentId) return;
         setSelectedDetail(detail);
       } catch (err) {
+        if (activeIncidentIdRef.current !== incidentId) return;
         setError(err instanceof Error ? err.message : "Failed to load incident detail");
       } finally {
-        setLoadingDetail(false);
+        if (activeIncidentIdRef.current === incidentId) {
+          setLoadingDetail(false);
+        }
       }
     },
     [mode],
@@ -97,9 +105,15 @@ export function useIncidents(mode: AppMode) {
   }, [refreshIncidents]);
 
   useEffect(() => {
-    if (selectedIncidentId) {
-      void refreshDetail(selectedIncidentId);
+    if (!selectedIncidentId) {
+      setSelectedDetail(null);
+      setLoadingDetail(false);
+      return;
     }
+    setSelectedDetail((prev) =>
+      prev?.incident.incident_id === selectedIncidentId ? prev : null,
+    );
+    void refreshDetail(selectedIncidentId);
   }, [selectedIncidentId, refreshDetail]);
 
   return {

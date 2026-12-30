@@ -51,9 +51,17 @@ export function useTriageCopilot(
   const [decidingTicketId, setDecidingTicketId] = useState<string | null>(null);
   const [ticketError, setTicketError] = useState<string | null>(null);
 
-  const targetKey = selectedLiveAlert ? `live:${selectedLiveAlert.log_id}` : incidentId;
+  const targetKey = selectedLiveAlert
+    ? `live:${selectedLiveAlert.log_id}`
+    : incidentId || "";
 
   const loadTickets = useCallback(async () => {
+    if (!targetKey) {
+      setTickets([]);
+      setTicketError(null);
+      return;
+    }
+
     if (selectedLiveAlert) {
       const liveTickets: ActionTicket[] = [];
       const seen = new Set<string>();
@@ -69,7 +77,11 @@ export function useTriageCopilot(
       return;
     }
 
-    if (!incidentId) return;
+    if (!incidentId) {
+      setTickets([]);
+      setTicketError(null);
+      return;
+    }
     try {
       const data = await apiFetch<TicketsListResponse>(
         `/api/tickets?incident_id=${encodeURIComponent(incidentId)}`,
@@ -88,10 +100,10 @@ export function useTriageCopilot(
   const sendTriagePrompt = useCallback(
     async (message: string, options?: SendTriageOptions) => {
       const trimmed = message.trim();
-      if (!trimmed || running) return;
-
       const activeLiveAlert =
         options && "liveAlert" in options ? (options.liveAlert ?? null) : selectedLiveAlert;
+      if (!trimmed || running || (!activeLiveAlert && !incidentId)) return;
+
       const activeMode = options?.modeOverride ?? (activeLiveAlert ? "live" : mode);
       const key = activeLiveAlert ? `live:${activeLiveAlert.log_id}` : incidentId;
 
@@ -210,8 +222,8 @@ export function useTriageCopilot(
   );
 
   return {
-    turns: turnsByTarget[targetKey] ?? [],
-    tickets,
+    turns: targetKey ? (turnsByTarget[targetKey] ?? []) : [],
+    tickets: targetKey ? tickets : [],
     running,
     decidingTicketId,
     ticketError,

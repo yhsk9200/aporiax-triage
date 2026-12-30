@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -13,18 +13,19 @@ import {
   Sparkles,
 } from "lucide-react";
 import type {
-  AppMode,
   ClusterStatusResponse,
   IncidentSummary,
   LiveAlertItem,
   LiveAlertsResponse,
+  PanelTab,
 } from "../types/api";
 import { TermTooltip } from "./TermTooltip";
 
-type PanelTab = "live" | "scenarios";
+export type { PanelTab };
 
 interface IncidentListPanelProps {
-  mode: AppMode;
+  activeTab: PanelTab;
+  onTabChange: (tab: PanelTab) => void;
   incidents: IncidentSummary[];
   clusterStatus: ClusterStatusResponse | null;
   liveAlerts: LiveAlertsResponse | null;
@@ -73,7 +74,8 @@ function formatAlertTarget(alert: LiveAlertItem): string {
 }
 
 export function IncidentListPanel({
-  mode,
+  activeTab,
+  onTabChange,
   incidents,
   clusterStatus,
   liveAlerts,
@@ -87,33 +89,20 @@ export function IncidentListPanel({
   const liveLogs = liveAlerts?.logs ?? [];
   const liveAlertCount = liveLogs.length;
 
-  const [activeTab, setActiveTab] = useState<PanelTab>(() =>
-    liveAlertCount > 0 ? "live" : "scenarios",
-  );
   const [severityFilter, setSeverityFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
-  const prevModeRef = useRef<AppMode>(mode);
-  const userSwitchedTabRef = useRef<boolean>(false);
-
   useEffect(() => {
-    if (prevModeRef.current !== mode) {
-      prevModeRef.current = mode;
-      if (mode === "live") {
-        setActiveTab("live");
-      }
-    }
-  }, [mode]);
-
-  useEffect(() => {
-    if (!userSwitchedTabRef.current && liveAlertCount > 0) {
-      setActiveTab("live");
-    }
-  }, [liveAlertCount]);
+    setSeverityFilter("all");
+    setStatusFilter("all");
+  }, [activeTab]);
 
   const handleTabChange = (tab: PanelTab) => {
-    userSwitchedTabRef.current = true;
-    setActiveTab(tab);
+    if (tab !== activeTab) {
+      setSeverityFilter("all");
+      setStatusFilter("all");
+    }
+    onTabChange(tab);
   };
 
   const filteredIncidents = useMemo(() => {
