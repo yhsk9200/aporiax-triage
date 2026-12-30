@@ -34,6 +34,15 @@ export function useIncidents(mode: AppMode) {
     }
   }, []);
 
+  const refreshLiveAlerts = useCallback(async () => {
+    try {
+      const alerts = await apiFetch<LiveAlertsResponse>("/api/live/alerts");
+      setLiveAlerts(alerts);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load live alerts");
+    }
+  }, []);
+
   const refreshIncidents = useCallback(async () => {
     setLoadingList(true);
     setError(null);
@@ -44,7 +53,9 @@ export function useIncidents(mode: AppMode) {
       if (data.cluster_status) {
         setClusterStatus(data.cluster_status);
       }
-      setLiveAlerts(data.live_alerts ?? null);
+      if (data.live_alerts) {
+        setLiveAlerts(data.live_alerts);
+      }
       if (
         data.incidents.length > 0 &&
         !data.incidents.some((item) => item.incident_id === selectedIncidentId)
@@ -78,7 +89,8 @@ export function useIncidents(mode: AppMode) {
 
   useEffect(() => {
     void refreshClusterStatus();
-  }, [refreshClusterStatus]);
+    void refreshLiveAlerts();
+  }, [refreshClusterStatus, refreshLiveAlerts]);
 
   useEffect(() => {
     void refreshIncidents();
@@ -102,6 +114,7 @@ export function useIncidents(mode: AppMode) {
     loadingDetail,
     error,
     refreshClusterStatus,
+    refreshLiveAlerts,
     refreshIncidents,
     refreshDetail,
   };

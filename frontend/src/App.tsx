@@ -6,14 +6,14 @@ import { TriageCopilotPanel } from "./components/TriageCopilotPanel";
 import { useGatewayMonitor } from "./hooks/useGatewayMonitor";
 import { useIncidents } from "./hooks/useIncidents";
 import { useTriageCopilot } from "./hooks/useTriageCopilot";
-import type { AppMode } from "./types/api";
+import type { AppMode, LiveAlertItem } from "./types/api";
 
 export function App() {
   const [mode, setMode] = useState<AppMode>("drill");
+  const [selectedLiveAlert, setSelectedLiveAlert] = useState<LiveAlertItem | null>(null);
 
   const {
     incidents,
-    mttrSummary,
     clusterStatus,
     liveAlerts,
     selectedIncidentId,
@@ -23,6 +23,7 @@ export function App() {
     loadingDetail,
     error: incidentsError,
     refreshClusterStatus,
+    refreshLiveAlerts,
     refreshIncidents,
     refreshDetail,
   } = useIncidents(mode);
@@ -40,11 +41,12 @@ export function App() {
 
   const handleAfterMutation = useCallback(() => {
     void refreshIncidents();
+    void refreshLiveAlerts();
     if (selectedIncidentId) {
       void refreshDetail(selectedIncidentId);
     }
     void refreshGateway(false);
-  }, [refreshIncidents, refreshDetail, refreshGateway, selectedIncidentId]);
+  }, [refreshIncidents, refreshLiveAlerts, refreshDetail, refreshGateway, selectedIncidentId]);
 
   const {
     turns,
@@ -53,12 +55,38 @@ export function App() {
     decidingTicketId,
     ticketError,
     sendTriagePrompt,
+    sendLiveAlertTriage,
     decideTicket,
     reloadTickets,
-  } = useTriageCopilot(selectedIncidentId, mode, handleAfterMutation);
+  } = useTriageCopilot(selectedIncidentId, mode, selectedLiveAlert, handleAfterMutation);
+
+  const handleSelectIncident = useCallback(
+    (incidentId: string) => {
+      setSelectedLiveAlert(null);
+      setSelectedIncidentId(incidentId);
+    },
+    [setSelectedIncidentId],
+  );
+
+  const handleSelectLiveAlert = useCallback((alert: LiveAlertItem) => {
+    setSelectedLiveAlert(alert);
+  }, []);
+
+  const handleAnalyzeLiveAlert = useCallback(
+    (alert: LiveAlertItem) => {
+      setSelectedLiveAlert(alert);
+      setMode("live");
+      const alertName = alert.alertname || alert.error_code;
+      const target = `${alert.namespace ?? ""}/${alert.pod ?? alert.service_id}`;
+      const prompt = `[실시간 경보] ${alertName} (${target}) 원인을 조회하고 안전한 대응 가이드를 제시해줘.`;
+      void sendLiveAlertTriage(alert, prompt);
+    },
+    [sendLiveAlertTriage],
+  );
 
   const handleRefreshAll = () => {
     void refreshClusterStatus();
+    void refreshLiveAlerts();
     void refreshIncidents();
     if (selectedIncidentId) {
       void refreshDetail(selectedIncidentId);
@@ -92,17 +120,20 @@ export function App() {
         <IncidentListPanel
           mode={mode}
           incidents={incidents}
-          mttrSummary={mttrSummary}
           clusterStatus={clusterStatus}
           liveAlerts={liveAlerts}
           selectedIncidentId={selectedIncidentId}
-          onSelectIncident={setSelectedIncidentId}
+          selectedLiveAlertId={selectedLiveAlert?.log_id ?? null}
+          onSelectIncident={handleSelectIncident}
+          onSelectLiveAlert={handleSelectLiveAlert}
+          onAnalyzeLiveAlert={handleAnalyzeLiveAlert}
           loading={loadingList}
         />
 
         <TriageCopilotPanel
           mode={mode}
           detail={selectedDetail}
+          selectedLiveAlert={selectedLiveAlert}
           loadingDetail={loadingDetail}
           turns={turns}
           tickets={tickets}
@@ -110,6 +141,8 @@ export function App() {
           decidingTicketId={decidingTicketId}
           ticketError={ticketError}
           onRunTriage={sendTriagePrompt}
+          onAnalyzeLiveAlert={handleAnalyzeLiveAlert}
+          onClearLiveAlert={() => setSelectedLiveAlert(null)}
           onDecideTicket={decideTicket}
         />
 

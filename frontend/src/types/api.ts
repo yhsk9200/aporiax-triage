@@ -71,7 +71,16 @@ export interface LiveAlertLog {
   error_code: string;
   message: string;
   trace_sample: string;
+  alertname?: string;
+  severity?: string;
+  namespace?: string | null;
+  pod?: string | null;
+  container?: string | null;
+  summary?: string;
+  description?: string;
 }
+
+export type LiveAlertItem = LiveAlertLog;
 
 export interface LiveAlertsResponse {
   mode: "live";
@@ -79,8 +88,22 @@ export interface LiveAlertsResponse {
   source: string;
   service_id?: string | null;
   count: number;
+  watchdog_ok?: boolean;
+  suppressed_meta_count?: number;
   logs: LiveAlertLog[];
   reason?: string;
+}
+
+export interface LiveAlertContext {
+  alertname: string;
+  service_id?: string | null;
+  severity?: string | null;
+  namespace?: string | null;
+  pod?: string | null;
+  container?: string | null;
+  summary?: string | null;
+  description?: string | null;
+  timestamp?: string | null;
 }
 
 export interface IncidentListResponse {
@@ -176,6 +199,7 @@ export interface ToolTrace {
 
 export interface TriageRequest {
   incident_id?: string | null;
+  live_alert?: LiveAlertContext | null;
   message: string;
   mode: AppMode;
   max_steps?: number;

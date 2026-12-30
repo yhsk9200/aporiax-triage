@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -18,7 +19,7 @@ from backend.core.gateway.base import (
     ToolCall,
 )
 from backend.core.gateway.queue_gateway import ConcurrencyQueueGateway
-from backend.domains.aiops.live_clients import UNAVAILABLE_STATUS
+from backend.domains.aiops.live_clients import LiveClusterClients, UNAVAILABLE_STATUS
 from backend.main import app, mount_spa_frontend
 
 
@@ -27,6 +28,7 @@ class _MockTriageProvider(ModelProvider):
 
     def __init__(self, steps: list[tuple[str, list[ToolCall]]]) -> None:
         self._steps = list(steps)
+        self.requests: list[GatewayRequest] = []
 
     @property
     def name(self) -> str:
@@ -40,6 +42,7 @@ class _MockTriageProvider(ModelProvider):
         return True
 
     async def generate(self, request: GatewayRequest) -> GatewayResponse:
+        self.requests.append(request)
         content, tool_calls = (
             self._steps.pop(0) if self._steps else ("Triage summary complete.", [])
         )
@@ -248,3 +251,119 @@ def test_console_api_contracts_end_to_end(isolated_runtime_db: Path) -> None:
         assert approve.status_code == 200
         assert approve.json()["status"] == "APPROVED"
         assert approve.json()["reviewer_note"] == "Approved via console test"
+
+
+def test_live_alerts_endpoint_and_live_alert_triage_context(isolated_runtime_db: Path) -> None:
+    def live_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "/api/v2/alerts" in url:
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "fingerprint": "wd-1",
+                        "startsAt": "2026-12-30T00:00:00Z",
+                        "status": {"state": "active"},
+                        "labels": {"alertname": "Watchdog", "severity": "none"},
+                        "annotations": {"summary": "Watchdog heartbeat"},
+                    },
+                    {
+                        "fingerprint": "ii-2",
+                        "startsAt": "2026-12-30T00:00:00Z",
+                        "status": {"state": "active"},
+                        "labels": {"alertname": "InfoInhibitor", "severity": "none"},
+                        "annotations": {"summary": "Info inhibitor"},
+                    },
+                    {
+                        "fingerprint": "cpu-3",
+                        "startsAt": "2026-12-30T08:00:00Z",
+                        "status": {"state": "active"},
+                        "labels": {
+                            "alertname": "CPUThrottlingHigh",
+                            "namespace": "product-triage",
+                            "pod": "aporiax-triage-xyz",
+                            "container": "aporiax-triage",
+                            "severity": "warning",
+                        },
+                        "annotations": {
+                            "summary": "CPU throttling above 25%",
+                            "description": "Container throttled",
+                        },
+                    },
+                ],
+            )
+        if url.endswith("/-/ready") or url.endswith("/healthz"):
+            return httpx.Response(200, text="ok")
+        return httpx.Response(404)
+
+    mock_provider = _MockTriageProvider(
+        steps=[
+            ("CPU throttling diagnosed using read-only cluster telemetry.", []),
+        ]
+    )
+
+    with TestClient(app) as client:
+        prev_live_clients = getattr(app.state, "live_clients", None)
+        prev_gateway = getattr(app.state, "gateway", None)
+        prev_limiter = getattr(app.state, "triage_rate_limiter", None)
+        try:
+            app.state.live_clients = LiveClusterClients(
+                prometheus_url="http://prom.cluster.local:9090",
+                alertmanager_url="http://am.cluster.local:9093",
+                argocd_url="https://argocd.cluster.local",
+                timeout_sec=0.5,
+                transport=httpx.MockTransport(live_handler),
+            )
+            app.state.gateway = ConcurrencyQueueGateway(
+                primary=mock_provider,
+                fallback=None,
+                max_concurrent=3,
+                max_queue_size=12,
+                queue_timeout_ms=3000,
+                db_path=isolated_runtime_db,
+            )
+            app.state.triage_rate_limiter = None
+
+            alerts_resp = client.get("/api/live/alerts?limit=20")
+            assert alerts_resp.status_code == 200
+            alerts_json = alerts_resp.json()
+            assert alerts_json["status"] == "OK"
+            assert alerts_json["watchdog_ok"] is True
+            assert alerts_json["suppressed_meta_count"] == 2
+            assert alerts_json["count"] == 1
+            assert alerts_json["logs"][0]["alertname"] == "CPUThrottlingHigh"
+            assert alerts_json["logs"][0]["namespace"] == "product-triage"
+            assert alerts_json["logs"][0]["pod"] == "aporiax-triage-xyz"
+
+            triage_resp = client.post(
+                "/api/agent/triage",
+                json={
+                    "incident_id": None,
+                    "mode": "live",
+                    "message": "Analyze this live CPU throttling alert.",
+                    "live_alert": {
+                        "alertname": "CPUThrottlingHigh",
+                        "service_id": "aporiax-triage",
+                        "severity": "warning",
+                        "namespace": "product-triage",
+                        "pod": "aporiax-triage-xyz",
+                        "summary": "CPU throttling above 25%",
+                        "description": "Container throttled",
+                        "timestamp": "2026-12-30T08:00:00Z",
+                    },
+                },
+            )
+            assert triage_resp.status_code == 200
+            tr_json = triage_resp.json()
+            assert tr_json["incident_id"] is None
+            assert tr_json["mode"] == "live"
+            assert len(mock_provider.requests) == 1
+            user_prompt = mock_provider.requests[0].messages[-1].content
+            assert "[Active Live Alert Context]" in user_prompt
+            assert "CPUThrottlingHigh" in user_prompt
+            assert "product-triage" in user_prompt
+            assert "aporiax-triage-xyz" in user_prompt
+        finally:
+            app.state.live_clients = prev_live_clients
+            app.state.gateway = prev_gateway
+            app.state.triage_rate_limiter = prev_limiter

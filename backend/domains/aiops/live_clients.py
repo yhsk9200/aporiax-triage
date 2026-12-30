@@ -26,6 +26,8 @@ import httpx
 UNAVAILABLE_STATUS = "Unavailable (Out-of-Cluster)"
 K8S_SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
 K8S_APPLICATIONS_PATH = "/apis/argoproj.io/v1alpha1/namespaces/argocd/applications"
+META_ALERT_NAMES = frozenset({"Watchdog", "InfoInhibitor"})
+_META_ALERT_NAMES_LOWER = frozenset(name.lower() for name in META_ALERT_NAMES)
 
 
 def _utc_now_iso() -> str:
@@ -199,29 +201,72 @@ class AlertmanagerReadClient:
                 resp.raise_for_status()
                 raw_alerts = resp.json()
 
+            watchdog_ok = False
+            suppressed_meta_count = 0
             logs: list[dict[str, Any]] = []
             for idx, alert in enumerate(raw_alerts if isinstance(raw_alerts, list) else []):
-                labels = alert.get("labels") or {}
-                annotations = alert.get("annotations") or {}
+                if not isinstance(alert, dict):
+                    continue
+                labels = alert.get("labels") if isinstance(alert.get("labels"), dict) else {}
+                annotations = (
+                    alert.get("annotations") if isinstance(alert.get("annotations"), dict) else {}
+                )
+                status_dict = alert.get("status") if isinstance(alert.get("status"), dict) else {}
                 alert_name = str(labels.get("alertname") or "Alert")
-                svc = str(labels.get("service") or labels.get("job") or "")
-                if service_id and service_id.lower() not in svc.lower() and service_id.lower() not in alert_name.lower():
+                alert_name_lower = alert_name.strip().lower()
+                alert_state = str(status_dict.get("state") or "active").strip().lower()
+
+                if alert_name_lower == "watchdog":
+                    if alert_state != "suppressed":
+                        watchdog_ok = True
+                    suppressed_meta_count += 1
+                    continue
+                if alert_name_lower in _META_ALERT_NAMES_LOWER:
+                    suppressed_meta_count += 1
+                    continue
+
+                svc = str(
+                    labels.get("service") or labels.get("job") or labels.get("container") or ""
+                )
+                if (
+                    service_id
+                    and service_id.lower() not in svc.lower()
+                    and service_id.lower() not in alert_name.lower()
+                ):
                     continue
                 if error_code_filter and error_code_filter.lower() not in alert_name.lower():
                     continue
+                if len(logs) >= limit:
+                    continue
+
+                severity = str(labels.get("severity") or "warning").lower()
+                summary = str(
+                    annotations.get("summary") or annotations.get("message") or alert_name
+                )
+                description = str(annotations.get("description") or "")
+                fingerprint = str(alert.get("fingerprint") or idx)
                 logs.append(
                     {
-                        "log_id": f"AM-{alert.get('fingerprint', idx)[:10]}",
+                        "log_id": f"AM-{fingerprint[:10]}",
                         "service_id": svc or service_id or "cluster",
                         "timestamp": alert.get("startsAt") or _utc_now_iso(),
-                        "level": str(labels.get("severity") or "warning").upper(),
+                        "level": severity.upper(),
                         "error_code": alert_name,
-                        "message": str(annotations.get("summary") or annotations.get("description") or alert_name),
-                        "trace_sample": str(annotations.get("description") or ""),
+                        "message": str(
+                            annotations.get("summary")
+                            or annotations.get("description")
+                            or alert_name
+                        ),
+                        "trace_sample": description,
+                        "alertname": alert_name,
+                        "severity": severity,
+                        "namespace": str(labels.get("namespace") or "") or None,
+                        "pod": str(labels.get("pod") or "") or None,
+                        "container": str(labels.get("container") or "") or None,
+                        "summary": summary,
+                        "description": description,
                     }
                 )
-                if len(logs) >= limit:
-                    break
 
             return {
                 "mode": "live",
@@ -229,6 +274,8 @@ class AlertmanagerReadClient:
                 "source": "alertmanager",
                 "service_id": service_id,
                 "count": len(logs),
+                "watchdog_ok": watchdog_ok,
+                "suppressed_meta_count": suppressed_meta_count,
                 "logs": logs,
             }
         except (httpx.HTTPError, OSError, ValueError) as exc:
@@ -238,6 +285,8 @@ class AlertmanagerReadClient:
                 "source": "alertmanager",
                 "service_id": service_id,
                 "count": 0,
+                "watchdog_ok": False,
+                "suppressed_meta_count": 0,
                 "logs": [],
                 "reason": f"{type(exc).__name__}: {exc}",
             }

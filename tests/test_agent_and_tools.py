@@ -39,7 +39,11 @@ from backend.core.rag.embedder import (
 )
 from backend.core.rag.vector_store import SQLiteVectorStore
 from backend.domains.aiops import tools as aiops_tools
-from backend.domains.aiops.live_clients import LiveClusterClients, UNAVAILABLE_STATUS
+from backend.domains.aiops.live_clients import (
+    AlertmanagerReadClient,
+    LiveClusterClients,
+    UNAVAILABLE_STATUS,
+)
 from backend.domains.aiops.prompts import TRIAGE_SYSTEM_PROMPT, check_aiops_guardrail
 from backend.domains.aiops.seed_scenarios import load_seed_scenarios
 from backend.domains.aiops.tools import (
@@ -861,3 +865,79 @@ def test_incidents_agent_and_tickets_rest_api(tmp_path: Path, monkeypatch: pytes
             assert client.post("/api/tickets/TKT-NOPE/approve", json={}).status_code == 404
     finally:
         get_settings.cache_clear()
+
+
+async def test_alertmanager_noise_filtering_and_watchdog_separation() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if "/api/v2/alerts" in str(request.url):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "fingerprint": "watchdog0001",
+                        "startsAt": "2026-12-30T00:00:00Z",
+                        "status": {"state": "active"},
+                        "labels": {"alertname": "Watchdog", "severity": "none"},
+                        "annotations": {"summary": "Alertmanager is firing Watchdog."},
+                    },
+                    {
+                        "fingerprint": "infoinhib002",
+                        "startsAt": "2026-12-30T01:00:00Z",
+                        "status": {"state": "active"},
+                        "labels": {"alertname": "InfoInhibitor", "severity": "none"},
+                        "annotations": {"summary": "Inhibits info alerts."},
+                    },
+                    {
+                        "fingerprint": "cputhrot0003",
+                        "startsAt": "2026-12-30T07:55:00Z",
+                        "status": {"state": "active"},
+                        "labels": {
+                            "alertname": "CPUThrottlingHigh",
+                            "namespace": "product-triage",
+                            "pod": "aporiax-triage-abc",
+                            "container": "aporiax-triage",
+                            "severity": "warning",
+                        },
+                        "annotations": {
+                            "summary": "CPU throttling above 25%",
+                            "description": "Container aporiax-triage in pod aporiax-triage-abc throttled.",
+                        },
+                    },
+                ],
+            )
+        return httpx.Response(404)
+
+    am_client = AlertmanagerReadClient(
+        "http://am.cluster.local:9093",
+        timeout_sec=0.5,
+        transport=httpx.MockTransport(handler),
+    )
+    res = await am_client.get_active_alerts(limit=20)
+    assert res["status"] == "OK"
+    assert res["watchdog_ok"] is True
+    assert res["suppressed_meta_count"] == 2
+    assert res["count"] == 1
+    assert len(res["logs"]) == 1
+
+    alert = res["logs"][0]
+    assert alert["alertname"] == "CPUThrottlingHigh"
+    assert alert["namespace"] == "product-triage"
+    assert alert["pod"] == "aporiax-triage-abc"
+    assert alert["container"] == "aporiax-triage"
+    assert alert["severity"] == "warning"
+    assert alert["summary"] == "CPU throttling above 25%"
+    assert alert["description"] == "Container aporiax-triage in pod aporiax-triage-abc throttled."
+    assert all(item["alertname"] not in ("Watchdog", "InfoInhibitor") for item in res["logs"])
+
+    # Out-of-cluster fallback returns watchdog_ok=False and suppressed_meta_count=0
+    offline_client = AlertmanagerReadClient(
+        "http://am.cluster.local:9093",
+        timeout_sec=0.5,
+        transport=_unreachable_transport(),
+    )
+    offline_res = await offline_client.get_active_alerts(limit=20)
+    assert offline_res["status"] == UNAVAILABLE_STATUS
+    assert offline_res["watchdog_ok"] is False
+    assert offline_res["suppressed_meta_count"] == 0
+    assert offline_res["count"] == 0
+    assert offline_res["logs"] == []

@@ -264,14 +264,16 @@ export function GatewayMonitorPanel({
 
         {/* Aggregate Gateway KPIs */}
         <div className="grid grid-cols-3 gap-1.5">
-          <div className="rounded-lg border border-slate-800 bg-slate-950/75 p-2">
-            <div className="text-[10px] text-slate-400">평균 큐 대기</div>
-            <div className="mt-0.5 font-mono text-xs font-semibold text-slate-100">
+          <div className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-950/75 p-2">
+            <div className="flex h-4 items-center text-[10px] leading-none text-slate-400">
+              평균 큐 대기
+            </div>
+            <div className="mt-1 font-mono text-xs font-semibold text-slate-100">
               {(status?.avg_queue_wait_ms ?? 0).toFixed(1)} ms
             </div>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/75 p-2">
-            <div className="inline-flex items-center gap-1 text-[10px] text-slate-400">
+          <div className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-950/75 p-2">
+            <div className="flex h-4 items-center gap-1 text-[10px] leading-none text-slate-400">
               <span>첫 응답(TTFT)</span>
               <TermTooltip
                 term="TTFT"
@@ -279,13 +281,15 @@ export function GatewayMonitorPanel({
                 align="center"
               />
             </div>
-            <div className="mt-0.5 font-mono text-xs font-semibold text-cyan-300">
+            <div className="mt-1 font-mono text-xs font-semibold text-cyan-300">
               {(status?.avg_ttft_ms ?? 0).toFixed(1)} ms
             </div>
           </div>
-          <div className="rounded-lg border border-slate-800 bg-slate-950/75 p-2">
-            <div className="text-[10px] text-slate-400">평균 처리속도</div>
-            <div className="mt-0.5 font-mono text-xs font-semibold text-emerald-300">
+          <div className="flex flex-col justify-between rounded-lg border border-slate-800 bg-slate-950/75 p-2">
+            <div className="flex h-4 items-center text-[10px] leading-none text-slate-400">
+              평균 처리속도
+            </div>
+            <div className="mt-1 font-mono text-xs font-semibold text-emerald-300">
               {(status?.avg_tokens_per_sec ?? 0).toFixed(1)} 토큰/초
             </div>
           </div>
