@@ -39,7 +39,7 @@ spec:
       containers:
         - name: aporiax-triage
           # Immutable SHA image tag (updated by CI / ArgoCD; :latest is prohibited)
-          image: ghcr.io/yhsk9200/aporiax-triage:sha-2bd99cf8745f
+          image: ghcr.io/yhsk9200/aporiax-triage:sha-4c0cab63a957
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
