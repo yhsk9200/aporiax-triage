@@ -202,6 +202,12 @@ async def gateway_load_test(
     gateway: ConcurrencyQueueGateway = Depends(get_gateway),
 ) -> LoadTestResponse:
     """Dispatch concurrent requests (default 15) to demonstrate queuing, fallback, and 429 behavior."""
+    if payload.mode == "live" and not get_settings().allow_live_load_test:
+        raise HTTPException(
+            status_code=403,
+            detail="공개 데모 환경에서는 live 부하 테스트가 비활성화되어 있습니다. simulate 모드를 사용해 주세요.",
+        )
+
     run_id = uuid.uuid4().hex[:6]
     max_concurrent = payload.max_concurrent or gateway.max_concurrent
     max_queue_size = (

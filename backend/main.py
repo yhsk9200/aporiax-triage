@@ -172,13 +172,18 @@ def mount_spa_frontend(app_instance: FastAPI, dist_dir: Path | None = None) -> b
             or clean.startswith("api/")
             or clean.startswith("assets/")
             or clean in {"healthz", "metrics"}
+            or len(clean) > 256
+            or "\x00" in clean
         ):
             raise HTTPException(status_code=404, detail="Not Found")
 
         if clean:
-            candidate = (resolved_dist / clean).resolve()
-            if candidate.is_relative_to(resolved_dist) and candidate.is_file():
-                return FileResponse(candidate)
+            try:
+                candidate = (resolved_dist / clean).resolve()
+                if candidate.is_relative_to(resolved_dist) and candidate.is_file():
+                    return FileResponse(candidate)
+            except OSError as exc:
+                raise HTTPException(status_code=404, detail="Not Found") from exc
 
         return FileResponse(index_file)
 

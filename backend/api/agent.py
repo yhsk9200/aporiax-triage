@@ -21,6 +21,7 @@ from backend.core.agent.approval import (
 )
 from backend.core.agent.runner import AgentRunner, ToolTrace
 from backend.core.gateway.queue_gateway import ConcurrencyQueueGateway
+from backend.core.gateway.rate_limiter import TriageRateLimiter, extract_client_ip
 from backend.domains.aiops.live_clients import LiveClusterClients
 from backend.domains.aiops.prompts import TRIAGE_SYSTEM_PROMPT, check_aiops_guardrail
 from backend.domains.aiops.tools import (
@@ -67,6 +68,19 @@ def _get_approval_sm() -> ApprovalStateMachine:
     return ApprovalStateMachine(Path(get_settings().runtime_db_path))
 
 
+def get_triage_rate_limiter(request: Request) -> TriageRateLimiter:
+    """Retrieve or lazily initialize the public triage rate limiter on app state."""
+    limiter = getattr(request.app.state, "triage_rate_limiter", None)
+    if limiter is None:
+        settings = get_settings()
+        limiter = TriageRateLimiter(
+            per_ip_per_minute=settings.triage_rate_limit_per_ip_per_min,
+            global_per_day=settings.triage_rate_limit_global_per_day,
+        )
+        request.app.state.triage_rate_limiter = limiter
+    return limiter
+
+
 def _load_incident_context(incident_id: str) -> str:
     db_path = Path(get_settings().runtime_db_path)
     if not db_path.exists():
@@ -109,6 +123,15 @@ async def run_triage(
     live_clients: LiveClusterClients = Depends(get_live_clients),
 ) -> TriageResponse:
     """Execute bounded tool-calling AI Ops triage and return traces, citations, and ticket."""
+    limiter = get_triage_rate_limiter(request)
+    allowed, retry_after, detail = limiter.check_and_record(extract_client_ip(request))
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=detail,
+            headers={"Retry-After": str(retry_after)},
+        )
+
     settings = get_settings()
     context_lines = [f"[Execution Mode: {payload.mode}]"]
     if payload.incident_id:

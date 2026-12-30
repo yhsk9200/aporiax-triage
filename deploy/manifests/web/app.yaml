@@ -82,6 +82,16 @@ spec:
               value: "1.5"
             - name: CIRCUIT_COOLDOWN_SEC
               value: "15.0"
+            - name: TRIAGE_RATE_LIMIT_PER_IP_PER_MIN
+              value: "6"
+            - name: TRIAGE_RATE_LIMIT_GLOBAL_PER_DAY
+              value: "150"
+            - name: ALLOW_LIVE_LOAD_TEST
+              value: "false"
+            - name: ALLOW_REMOTE_EVAL_RUN
+              value: "false"
+            - name: EXPOSE_INTERNAL_ENDPOINTS
+              value: "false"
             - name: PROMETHEUS_URL
               value: "http://platform-monitoring-promet-prometheus.platform-monitoring.svc.cluster.local:9090"
             - name: ALERTMANAGER_URL
