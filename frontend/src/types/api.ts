@@ -1,5 +1,7 @@
 export type AppMode = "drill" | "live";
 
+export type PanelTab = "live" | "scenarios";
+
 export interface ClusterComponentStatus {
   component: string;
   endpoint: string;

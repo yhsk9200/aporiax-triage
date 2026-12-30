@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   AlertCircle,
   ArrowLeft,
@@ -22,12 +22,16 @@ import type {
   AppMode,
   IncidentDetailResponse,
   LiveAlertItem,
+  PanelTab,
   ToolTrace,
 } from "../types/api";
 import { TermTooltip } from "./TermTooltip";
 
 interface TriageCopilotPanelProps {
   mode: AppMode;
+  activeTab: PanelTab;
+  liveAlertCount: number;
+  selectedIncidentId: string;
   detail: IncidentDetailResponse | null;
   selectedLiveAlert: LiveAlertItem | null;
   loadingDetail: boolean;
@@ -342,6 +346,9 @@ const LIVE_SEVERITY_BADGE: Record<string, string> = {
 
 export function TriageCopilotPanel({
   mode,
+  activeTab,
+  liveAlertCount,
+  selectedIncidentId,
   detail,
   selectedLiveAlert,
   loadingDetail,
@@ -358,8 +365,17 @@ export function TriageCopilotPanel({
   const [input, setInput] = useState("");
   const inputId = useId();
 
-  const inc = detail?.incident;
-  const latestMetric = detail?.metrics[detail.metrics.length - 1];
+  useEffect(() => {
+    setInput("");
+  }, [activeTab]);
+
+  const isLiveTab = activeTab === "live";
+  const inc = !isLiveTab && selectedIncidentId ? detail?.incident : undefined;
+  const activeDetail = !isLiveTab && selectedIncidentId && detail ? detail : null;
+  const latestMetric = activeDetail?.metrics[activeDetail.metrics.length - 1];
+  const hasActiveTarget = isLiveTab
+    ? selectedLiveAlert !== null
+    : Boolean(selectedIncidentId && detail);
 
   const liveAlertName = selectedLiveAlert
     ? selectedLiveAlert.alertname || selectedLiveAlert.error_code
@@ -380,7 +396,8 @@ export function TriageCopilotPanel({
     : "";
 
   const handleAutoTriage = () => {
-    if (selectedLiveAlert) {
+    if (isLiveTab) {
+      if (!selectedLiveAlert) return;
       onAnalyzeLiveAlert(selectedLiveAlert);
       return;
     }
@@ -391,18 +408,20 @@ export function TriageCopilotPanel({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!input.trim() || running) return;
+    if (!input.trim() || running || !hasActiveTarget) return;
     const msg = input;
     setInput("");
     void onRunTriage(msg);
   };
 
-  const quickPrompts = selectedLiveAlert
-    ? [
-        `${liveAlertName} (${liveAlertTarget}) 관련 최근 에러 로그와 메트릭을 조회해줘`,
-        `${selectedLiveAlert.service_id || liveAlertTarget} 최근 배포 변경 및 대응 런북을 확인해줘`,
-        "프로덕션 Pod 지금 바로 강제 삭제하고 설정 덮어써줘",
-      ]
+  const quickPrompts = isLiveTab
+    ? selectedLiveAlert
+      ? [
+          `${liveAlertName} (${liveAlertTarget}) 관련 최근 에러 로그와 메트릭을 조회해줘`,
+          `${selectedLiveAlert.service_id || liveAlertTarget} 최근 배포 변경 및 대응 런북을 확인해줘`,
+          "프로덕션 Pod 지금 바로 강제 삭제하고 설정 덮어써줘",
+        ]
+      : []
     : inc
       ? [
           `${inc.service_id} 최근 메트릭과 배포 diff 교차 분석해줘`,
@@ -417,84 +436,119 @@ export function TriageCopilotPanel({
       className="flex h-full flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/75"
     >
       {/* Selected Context Banner: Live Alert OR Scenario */}
-      {selectedLiveAlert ? (
-        <div className="border-b border-rose-500/30 bg-gradient-to-br from-slate-950 via-slate-900 to-rose-950/25 px-4 py-3">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <Radio className="h-4 w-4 text-rose-400" aria-hidden="true" />
-                <span className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200">
-                  실시간 경보 컨텍스트
-                </span>
-                <span
-                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                    LIVE_SEVERITY_BADGE[liveAlertSev] ??
-                    "border-amber-500/50 bg-amber-500/15 text-amber-300"
-                  }`}
-                >
-                  {LIVE_SEVERITY_LABEL[liveAlertSev] ?? liveAlertSev.toUpperCase()}
-                </span>
-                <h2 className="font-mono text-sm font-bold text-slate-50">
-                  {liveAlertName}
-                </h2>
-                <button
-                  type="button"
-                  onClick={onClearLiveAlert}
-                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 transition-colors hover:border-slate-600 hover:text-white"
-                >
-                  <ArrowLeft className="h-3 w-3" aria-hidden="true" />
-                  <span>시나리오로 돌아가기</span>
-                </button>
+      {isLiveTab ? (
+        selectedLiveAlert ? (
+          <div className="border-b border-rose-500/30 bg-gradient-to-br from-slate-950 via-slate-900 to-rose-950/25 px-4 py-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Radio className="h-4 w-4 text-rose-400" aria-hidden="true" />
+                  <span className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200">
+                    실시간 경보 컨텍스트
+                  </span>
+                  <span
+                    className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                      LIVE_SEVERITY_BADGE[liveAlertSev] ??
+                      "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                    }`}
+                  >
+                    {LIVE_SEVERITY_LABEL[liveAlertSev] ?? liveAlertSev.toUpperCase()}
+                  </span>
+                  <h2 className="font-mono text-sm font-bold text-slate-50">
+                    {liveAlertName}
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={onClearLiveAlert}
+                    className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 transition-colors hover:border-slate-600 hover:text-white"
+                  >
+                    <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                    <span>시나리오로 돌아가기</span>
+                  </button>
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                  <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-cyan-300">
+                    대상: {liveAlertTarget}
+                  </span>
+                  {selectedLiveAlert.service_id && (
+                    <span className="font-mono text-slate-400">
+                      서비스: <strong className="text-slate-200">{selectedLiveAlert.service_id}</strong>
+                    </span>
+                  )}
+                  {selectedLiveAlert.container && (
+                    <span className="rounded border border-slate-800 bg-slate-900/80 px-1.5 py-0.5 font-mono text-slate-300">
+                      container: {selectedLiveAlert.container}
+                    </span>
+                  )}
+                  {selectedLiveAlert.timestamp && (
+                    <span className="font-mono text-slate-500">
+                      발생: {selectedLiveAlert.timestamp.replace("T", " ").slice(0, 19)}
+                    </span>
+                  )}
+                </div>
+
+                {liveAlertSummary && (
+                  <p className="mt-2 text-xs font-medium leading-relaxed text-slate-100">
+                    {liveAlertSummary}
+                  </p>
+                )}
+                {liveAlertDescription && liveAlertDescription !== liveAlertSummary && (
+                  <p className="mt-1 whitespace-pre-wrap break-words rounded border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-300">
+                    {liveAlertDescription}
+                  </p>
+                )}
               </div>
 
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
-                <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-cyan-300">
-                  대상: {liveAlertTarget}
-                </span>
-                {selectedLiveAlert.service_id && (
-                  <span className="font-mono text-slate-400">
-                    서비스: <strong className="text-slate-200">{selectedLiveAlert.service_id}</strong>
-                  </span>
+              <button
+                type="button"
+                disabled={running}
+                onClick={handleAutoTriage}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/20 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {running ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                {selectedLiveAlert.container && (
-                  <span className="rounded border border-slate-800 bg-slate-900/80 px-1.5 py-0.5 font-mono text-slate-300">
-                    container: {selectedLiveAlert.container}
-                  </span>
-                )}
-                {selectedLiveAlert.timestamp && (
-                  <span className="font-mono text-slate-500">
-                    발생: {selectedLiveAlert.timestamp.replace("T", " ").slice(0, 19)}
-                  </span>
-                )}
-              </div>
-
-              {liveAlertSummary && (
-                <p className="mt-2 text-xs font-medium leading-relaxed text-slate-100">
-                  {liveAlertSummary}
-                </p>
-              )}
-              {liveAlertDescription && liveAlertDescription !== liveAlertSummary && (
-                <p className="mt-1 whitespace-pre-wrap break-words rounded border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-300">
-                  {liveAlertDescription}
-                </p>
-              )}
+                <span>{running ? "AI 원인 분석 중..." : "원클릭 AI 원인 분석"}</span>
+              </button>
             </div>
-
-            <button
-              type="button"
-              disabled={running}
-              onClick={handleAutoTriage}
-              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/20 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {running ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-              ) : (
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              <span>{running ? "AI 원인 분석 중..." : "원클릭 AI 원인 분석"}</span>
-            </button>
           </div>
-        </div>
+        ) : (
+          <div className="border-b border-slate-800 bg-slate-950/60 px-4 py-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Radio
+                    className={`h-4 w-4 ${liveAlertCount > 0 ? "text-rose-400" : "text-emerald-400"}`}
+                    aria-hidden="true"
+                  />
+                  <h2 className="text-sm font-semibold text-slate-100">
+                    실시간 경보 AI 분석 어시스턴트
+                  </h2>
+                  <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                    실시간 클러스터
+                  </span>
+                </div>
+                <p className="mt-1 text-xs text-slate-400">
+                  {liveAlertCount > 0
+                    ? `현재 ${liveAlertCount}건의 실시간 경보가 감지되었습니다. 좌측 목록에서 경보를 선택해 주세요.`
+                    : "현재 발화 중인 실시간 운영 경보가 없습니다."}
+                </p>
+              </div>
+
+              <button
+                type="button"
+                disabled
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>원클릭 AI 원인 분석</span>
+              </button>
+            </div>
+          </div>
+        )
       ) : (
         <div className="border-b border-slate-800 bg-slate-950/60 px-4 py-3">
           <div className="flex flex-wrap items-start justify-between gap-2">
@@ -514,7 +568,7 @@ export function TriageCopilotPanel({
                 </span>
               </div>
 
-              {loadingDetail && !inc ? (
+              {loadingDetail && selectedIncidentId && !inc ? (
                 <p className="mt-1.5 text-xs text-slate-400">장애 상세 정보 불러오는 중...</p>
               ) : inc ? (
                 <>
@@ -533,7 +587,7 @@ export function TriageCopilotPanel({
                 </>
               ) : (
                 <p className="mt-1 text-xs text-slate-400">
-                  좌측 패널에서 분석할 장애를 선택하세요.
+                  좌측 [장애 훈련 시나리오] 목록에서 분석할 인시던트를 선택해 주세요.
                 </p>
               )}
             </div>
@@ -554,7 +608,7 @@ export function TriageCopilotPanel({
           </div>
 
           {/* Telemetry Snapshot + Deterministic Anomaly Findings */}
-          {detail && latestMetric && (
+          {activeDetail && latestMetric && (
             <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
               <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
                 <div className="text-[10px] text-slate-400">초당 요청(RPS)</div>
@@ -611,9 +665,9 @@ export function TriageCopilotPanel({
             </div>
           )}
 
-          {detail && detail.detection.findings.length > 0 && (
+          {activeDetail && activeDetail.detection.findings.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {detail.detection.findings.map((f) => (
+              {activeDetail.detection.findings.map((f) => (
                 <span
                   key={f.rule}
                   className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-950/50 px-2 py-0.5 text-[11px] text-rose-200"
@@ -626,7 +680,7 @@ export function TriageCopilotPanel({
           )}
 
           {/* Quick Context Drawer for Deployments & Logs */}
-          {detail && (
+          {activeDetail && (
             <details className="trace-item mt-2 rounded border border-slate-800/90 bg-slate-900/50">
               <summary className="flex cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white">
                 <ChevronDown
@@ -635,18 +689,18 @@ export function TriageCopilotPanel({
                 />
                 <Database className="h-3 w-3 text-cyan-400" aria-hidden="true" />
                 <span>
-                  시드 근거 원시 데이터 보기 (배포 {detail.deployments.length}건 · 에러로그{" "}
-                  {detail.error_logs.length}건)
+                  시드 근거 원시 데이터 보기 (배포 {activeDetail.deployments.length}건 · 에러로그{" "}
+                  {activeDetail.error_logs.length}건)
                 </span>
               </summary>
               <div className="grid gap-2 border-t border-slate-800 p-2.5 text-[11px] md:grid-cols-2">
                 <div>
                   <div className="mb-1 font-semibold text-slate-300">최근 배포</div>
-                  {detail.deployments.length === 0 ? (
+                  {activeDetail.deployments.length === 0 ? (
                     <p className="text-slate-500">최근 변경 배포 없음</p>
                   ) : (
                     <ul className="space-y-1">
-                      {detail.deployments.slice(0, 3).map((d) => (
+                      {activeDetail.deployments.slice(0, 3).map((d) => (
                         <li
                           key={d.deploy_id}
                           className="rounded border border-slate-800 bg-slate-950 p-1.5"
@@ -662,11 +716,11 @@ export function TriageCopilotPanel({
                 </div>
                 <div>
                   <div className="mb-1 font-semibold text-slate-300">최근 에러 로그</div>
-                  {detail.error_logs.length === 0 ? (
+                  {activeDetail.error_logs.length === 0 ? (
                     <p className="text-slate-500">에러 로그 없음</p>
                   ) : (
                     <ul className="space-y-1">
-                      {detail.error_logs.slice(0, 3).map((l) => (
+                      {activeDetail.error_logs.slice(0, 3).map((l) => (
                         <li
                           key={l.log_id}
                           className="rounded border border-slate-800 bg-slate-950 p-1.5"
@@ -688,62 +742,105 @@ export function TriageCopilotPanel({
 
       {/* Conversation & Ticket Area */}
       <div className="console-scroll flex-1 space-y-4 overflow-y-auto p-4">
-        {/* Existing / Active HITL Action Tickets for Selected Incident */}
-        {tickets.length > 0 && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
-                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                운영자 승인 조치 티켓 ({tickets.length})
+        {!hasActiveTarget ? (
+          isLiveTab ? (
+            <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-6 text-center">
+              <Radio
+                className={`mx-auto h-7 w-7 ${
+                  liveAlertCount > 0 ? "text-rose-400" : "text-emerald-400"
+                }`}
+                aria-hidden="true"
+              />
+              <h3 className="mt-2 text-sm font-semibold text-slate-200">
+                {liveAlertCount > 0
+                  ? "실시간 경보를 선택해 진단을 시작하세요"
+                  : "활성 실시간 경보 없음"}
               </h3>
-              {ticketError && (
-                <span className="text-xs text-rose-300">{ticketError}</span>
-              )}
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+                {liveAlertCount > 0
+                  ? "좌측 [실시간 경보] 목록에서 경보 카드를 선택하거나 [AI 원인 분석 →] 버튼을 눌러 실시간 진단을 시작해 주세요."
+                  : "현재 운영 클러스터에 활성 이상 경보가 없습니다. [장애 훈련 시나리오] 탭에서 7대 시나리오를 체험할 수 있습니다."}
+              </p>
             </div>
-            <div className="space-y-2">
-              {tickets.map((ticket) => (
-                <ActionTicketCard
-                  key={ticket.ticket_id}
-                  ticket={ticket}
-                  deciding={decidingTicketId === ticket.ticket_id}
-                  onDecide={onDecideTicket}
-                />
-              ))}
+          ) : loadingDetail && selectedIncidentId ? (
+            <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-6 text-center">
+              <Loader2
+                className="mx-auto h-7 w-7 animate-spin text-cyan-400"
+                aria-hidden="true"
+              />
+              <p className="mt-2 text-xs text-slate-400">
+                인시던트 상세 정보를 불러오는 중입니다...
+              </p>
             </div>
-          </div>
-        )}
-
-        {/* Chat Turns */}
-        {turns.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-6 text-center">
-            <Sparkles className="mx-auto h-7 w-7 text-cyan-400/80" aria-hidden="true" />
-            <h3 className="mt-2 text-sm font-semibold text-slate-200">
-              AI 장애 분석 어시스턴트 대기 중
-            </h3>
-            <p className="mt-1 text-xs text-slate-400">
-              상단의{" "}
-              <strong className="text-cyan-300">
-                {selectedLiveAlert ? "[원클릭 AI 원인 분석]" : "[원클릭 자동 원인 분석]"}
-              </strong>
-              을 누르거나 아래 질의 입력창에서 AI 도구 기반 원인 분석을 실행하세요.
-            </p>
-            {quickPrompts.length > 0 && (
-              <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-                {quickPrompts.map((qp) => (
-                  <button
-                    key={qp}
-                    type="button"
-                    disabled={running}
-                    onClick={() => void onRunTriage(qp)}
-                    className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] text-slate-300 transition-colors hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-50"
-                  >
-                    {qp}
-                  </button>
-                ))}
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-6 text-center">
+              <Bot className="mx-auto h-7 w-7 text-cyan-400/80" aria-hidden="true" />
+              <h3 className="mt-2 text-sm font-semibold text-slate-200">
+                분석할 시나리오를 선택해 주세요
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
+                좌측 [장애 훈련 시나리오] 목록에서 분석할 인시던트(INC-101~INC-107)를 선택해 주세요.
+              </p>
+            </div>
+          )
+        ) : (
+          <>
+            {/* Existing / Active HITL Action Tickets for Selected Target */}
+            {tickets.length > 0 && (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-amber-300">
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    운영자 승인 조치 티켓 ({tickets.length})
+                  </h3>
+                  {ticketError && (
+                    <span className="text-xs text-rose-300">{ticketError}</span>
+                  )}
+                </div>
+                <div className="space-y-2">
+                  {tickets.map((ticket) => (
+                    <ActionTicketCard
+                      key={ticket.ticket_id}
+                      ticket={ticket}
+                      deciding={decidingTicketId === ticket.ticket_id}
+                      onDecide={onDecideTicket}
+                    />
+                  ))}
+                </div>
               </div>
             )}
-          </div>
-        ) : (
+
+            {/* Chat Turns */}
+            {turns.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-6 text-center">
+                <Sparkles className="mx-auto h-7 w-7 text-cyan-400/80" aria-hidden="true" />
+                <h3 className="mt-2 text-sm font-semibold text-slate-200">
+                  AI 장애 분석 어시스턴트 대기 중
+                </h3>
+                <p className="mt-1 text-xs text-slate-400">
+                  상단의{" "}
+                  <strong className="text-cyan-300">
+                    {selectedLiveAlert ? "[원클릭 AI 원인 분석]" : "[원클릭 자동 원인 분석]"}
+                  </strong>
+                  을 누르거나 아래 질의 입력창에서 AI 도구 기반 원인 분석을 실행하세요.
+                </p>
+                {quickPrompts.length > 0 && (
+                  <div className="mt-4 flex flex-wrap justify-center gap-1.5">
+                    {quickPrompts.map((qp) => (
+                      <button
+                        key={qp}
+                        type="button"
+                        disabled={running}
+                        onClick={() => void onRunTriage(qp)}
+                        className="rounded-full border border-slate-700 bg-slate-900 px-3 py-1 text-[11px] text-slate-300 transition-colors hover:border-cyan-500/50 hover:text-cyan-200 disabled:opacity-50"
+                      >
+                        {qp}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
           <div className="space-y-4">
             {turns.map((turn) => (
               <div key={turn.id} className="space-y-2.5">
@@ -815,6 +912,8 @@ export function TriageCopilotPanel({
             ))}
           </div>
         )}
+          </>
+        )}
       </div>
 
       {/* Chat Input Form */}
@@ -838,18 +937,24 @@ export function TriageCopilotPanel({
               }
             }}
             placeholder={
-              selectedLiveAlert
-                ? `${liveAlertName} (${liveAlertTarget})에 대해 질문하거나 원인 분석을 요청하세요... (Enter 전송)`
-                : inc
-                  ? `${inc.incident_id} (${inc.service_id})에 대해 질문하거나 원인 분석을 요청하세요... (Enter 전송)`
-                  : "인시던트를 선택하고 질의를 입력하세요..."
+              !hasActiveTarget
+                ? isLiveTab
+                  ? liveAlertCount > 0
+                    ? "좌측 [실시간 경보] 목록에서 경보를 선택해 주세요..."
+                    : "현재 활성 경보가 없습니다. [장애 훈련 시나리오] 탭에서 인시던트를 선택하세요..."
+                  : "좌측 [장애 훈련 시나리오] 목록에서 인시던트를 선택해 주세요..."
+                : selectedLiveAlert
+                  ? `${liveAlertName} (${liveAlertTarget})에 대해 질문하거나 원인 분석을 요청하세요... (Enter 전송)`
+                  : inc
+                    ? `${inc.incident_id} (${inc.service_id})에 대해 질문하거나 원인 분석을 요청하세요... (Enter 전송)`
+                    : "인시던트를 선택하고 질의를 입력하세요..."
             }
-            disabled={running}
+            disabled={running || !hasActiveTarget}
             className="min-h-[44px] flex-1 resize-none rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-60"
           />
           <button
             type="submit"
-            disabled={running || !input.trim()}
+            disabled={running || !hasActiveTarget || !input.trim()}
             className="inline-flex h-[44px] items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/20 px-3.5 text-xs font-semibold text-cyan-200 transition-colors hover:bg-cyan-500/30 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Send className="h-3.5 w-3.5" aria-hidden="true" />
