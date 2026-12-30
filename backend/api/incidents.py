@@ -82,6 +82,15 @@ async def cluster_status(
     )
 
 
+@router.get("/live/alerts")
+async def list_live_alerts(
+    limit: int = Query(default=20, ge=1, le=50, description="Maximum number of active alerts to return."),
+    clients: LiveClusterClients = Depends(get_live_clients),
+) -> dict[str, Any]:
+    """Return filtered active Alertmanager alerts and Watchdog heartbeat status."""
+    return await clients.alertmanager.get_active_alerts(limit=limit)
+
+
 @router.get("/incidents")
 async def list_incidents(
     status: str | None = Query(default=None, description="Filter by incident status."),

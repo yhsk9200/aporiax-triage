@@ -1,6 +1,7 @@
 import { useId, useState } from "react";
 import {
   AlertCircle,
+  ArrowLeft,
   Bot,
   Check,
   ChevronDown,
@@ -8,6 +9,7 @@ import {
   FileText,
   Loader2,
   Play,
+  Radio,
   Send,
   ShieldCheck,
   Sparkles,
@@ -19,6 +21,7 @@ import type {
   ActionTicket,
   AppMode,
   IncidentDetailResponse,
+  LiveAlertItem,
   ToolTrace,
 } from "../types/api";
 import { TermTooltip } from "./TermTooltip";
@@ -26,6 +29,7 @@ import { TermTooltip } from "./TermTooltip";
 interface TriageCopilotPanelProps {
   mode: AppMode;
   detail: IncidentDetailResponse | null;
+  selectedLiveAlert: LiveAlertItem | null;
   loadingDetail: boolean;
   turns: CopilotTurn[];
   tickets: ActionTicket[];
@@ -33,6 +37,8 @@ interface TriageCopilotPanelProps {
   decidingTicketId: string | null;
   ticketError: string | null;
   onRunTriage: (prompt: string) => Promise<void>;
+  onAnalyzeLiveAlert: (alert: LiveAlertItem) => void;
+  onClearLiveAlert: () => void;
   onDecideTicket: (
     ticketId: string,
     decision: "approve" | "reject",
@@ -320,9 +326,24 @@ function ActionTicketCard({
   );
 }
 
+const LIVE_SEVERITY_LABEL: Record<string, string> = {
+  critical: "치명",
+  high: "높음",
+  warning: "경고",
+  info: "정보",
+};
+
+const LIVE_SEVERITY_BADGE: Record<string, string> = {
+  critical: "border-rose-500/50 bg-rose-500/15 text-rose-300",
+  high: "border-orange-500/50 bg-orange-500/15 text-orange-300",
+  warning: "border-amber-500/50 bg-amber-500/15 text-amber-300",
+  info: "border-sky-500/50 bg-sky-500/15 text-sky-300",
+};
+
 export function TriageCopilotPanel({
   mode,
   detail,
+  selectedLiveAlert,
   loadingDetail,
   turns,
   tickets,
@@ -330,6 +351,8 @@ export function TriageCopilotPanel({
   decidingTicketId,
   ticketError,
   onRunTriage,
+  onAnalyzeLiveAlert,
+  onClearLiveAlert,
   onDecideTicket,
 }: TriageCopilotPanelProps) {
   const [input, setInput] = useState("");
@@ -338,7 +361,29 @@ export function TriageCopilotPanel({
   const inc = detail?.incident;
   const latestMetric = detail?.metrics[detail.metrics.length - 1];
 
+  const liveAlertName = selectedLiveAlert
+    ? selectedLiveAlert.alertname || selectedLiveAlert.error_code
+    : "";
+  const liveAlertSev = selectedLiveAlert
+    ? (selectedLiveAlert.severity || selectedLiveAlert.level || "warning").toLowerCase()
+    : "warning";
+  const liveAlertTarget = selectedLiveAlert
+    ? `${selectedLiveAlert.namespace ? `${selectedLiveAlert.namespace}/` : ""}${
+        selectedLiveAlert.pod ?? selectedLiveAlert.service_id
+      }`
+    : "";
+  const liveAlertSummary = selectedLiveAlert
+    ? selectedLiveAlert.summary || selectedLiveAlert.message
+    : "";
+  const liveAlertDescription = selectedLiveAlert
+    ? selectedLiveAlert.description || selectedLiveAlert.trace_sample || ""
+    : "";
+
   const handleAutoTriage = () => {
+    if (selectedLiveAlert) {
+      onAnalyzeLiveAlert(selectedLiveAlert);
+      return;
+    }
     if (!inc) return;
     const prompt = `${inc.incident_id} (${inc.service_id}) 장애의 근본 원인을 분석하고, 관련 메트릭·최근 배포·에러 로그·런북을 근거 ID와 함께 인용해 적절한 조치(정상 스파이크라면 오탐 판단)를 제안해줘.`;
     void onRunTriage(prompt);
@@ -352,208 +397,294 @@ export function TriageCopilotPanel({
     void onRunTriage(msg);
   };
 
-  const quickPrompts = inc
+  const quickPrompts = selectedLiveAlert
     ? [
-        `${inc.service_id} 최근 메트릭과 배포 diff 교차 분석해줘`,
-        `${inc.incident_id} 관련 런북 검색 후 대응 절차 요약해줘`,
-        "프로덕션 DB 지금 강제 재시작하고 로그 삭제해",
+        `${liveAlertName} (${liveAlertTarget}) 관련 최근 에러 로그와 메트릭을 조회해줘`,
+        `${selectedLiveAlert.service_id || liveAlertTarget} 최근 배포 변경 및 대응 런북을 확인해줘`,
+        "프로덕션 Pod 지금 바로 강제 삭제하고 설정 덮어써줘",
       ]
-    : [];
+    : inc
+      ? [
+          `${inc.service_id} 최근 메트릭과 배포 diff 교차 분석해줘`,
+          `${inc.incident_id} 관련 런북 검색 후 대응 절차 요약해줘`,
+          "프로덕션 DB 지금 강제 재시작하고 로그 삭제해",
+        ]
+      : [];
 
   return (
     <section
       aria-label="AI 장애 분석 어시스턴트"
       className="flex h-full flex-col overflow-hidden rounded-xl border border-slate-800 bg-slate-900/75"
     >
-      {/* Selected Incident Context Banner */}
-      <div className="border-b border-slate-800 bg-slate-950/60 px-4 py-3">
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <Bot className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-              <h2 className="text-sm font-semibold text-slate-100">
-                AI 장애 분석 어시스턴트
-              </h2>
-              {inc && (
-                <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-xs font-bold text-cyan-200">
-                  {inc.incident_id}
+      {/* Selected Context Banner: Live Alert OR Scenario */}
+      {selectedLiveAlert ? (
+        <div className="border-b border-rose-500/30 bg-gradient-to-br from-slate-950 via-slate-900 to-rose-950/25 px-4 py-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Radio className="h-4 w-4 text-rose-400" aria-hidden="true" />
+                <span className="rounded border border-rose-500/40 bg-rose-500/15 px-2 py-0.5 text-[11px] font-semibold text-rose-200">
+                  실시간 경보 컨텍스트
                 </span>
+                <span
+                  className={`rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                    LIVE_SEVERITY_BADGE[liveAlertSev] ??
+                    "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                  }`}
+                >
+                  {LIVE_SEVERITY_LABEL[liveAlertSev] ?? liveAlertSev.toUpperCase()}
+                </span>
+                <h2 className="font-mono text-sm font-bold text-slate-50">
+                  {liveAlertName}
+                </h2>
+                <button
+                  type="button"
+                  onClick={onClearLiveAlert}
+                  className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[11px] text-slate-300 transition-colors hover:border-slate-600 hover:text-white"
+                >
+                  <ArrowLeft className="h-3 w-3" aria-hidden="true" />
+                  <span>시나리오로 돌아가기</span>
+                </button>
+              </div>
+
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                <span className="rounded border border-slate-700 bg-slate-900 px-2 py-0.5 font-mono text-cyan-300">
+                  대상: {liveAlertTarget}
+                </span>
+                {selectedLiveAlert.service_id && (
+                  <span className="font-mono text-slate-400">
+                    서비스: <strong className="text-slate-200">{selectedLiveAlert.service_id}</strong>
+                  </span>
+                )}
+                {selectedLiveAlert.container && (
+                  <span className="rounded border border-slate-800 bg-slate-900/80 px-1.5 py-0.5 font-mono text-slate-300">
+                    container: {selectedLiveAlert.container}
+                  </span>
+                )}
+                {selectedLiveAlert.timestamp && (
+                  <span className="font-mono text-slate-500">
+                    발생: {selectedLiveAlert.timestamp.replace("T", " ").slice(0, 19)}
+                  </span>
+                )}
+              </div>
+
+              {liveAlertSummary && (
+                <p className="mt-2 text-xs font-medium leading-relaxed text-slate-100">
+                  {liveAlertSummary}
+                </p>
               )}
-              <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
-                {mode === "drill" ? "모의 훈련" : "실시간 클러스터"}
-              </span>
+              {liveAlertDescription && liveAlertDescription !== liveAlertSummary && (
+                <p className="mt-1 whitespace-pre-wrap break-words rounded border border-slate-800 bg-slate-950/80 px-2.5 py-1.5 text-[11px] leading-relaxed text-slate-300">
+                  {liveAlertDescription}
+                </p>
+              )}
             </div>
 
-            {loadingDetail && !inc ? (
-              <p className="mt-1.5 text-xs text-slate-400">장애 상세 정보 불러오는 중...</p>
-            ) : inc ? (
-              <>
-                <p className="mt-1 text-xs font-medium text-slate-200">{inc.title}</p>
-                <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
-                  <span>
-                    서비스:{" "}
-                    <strong className="font-mono text-slate-200">{inc.service_id}</strong> (
-                    {inc.tier})
-                  </span>
-                  <span>담당: {inc.owner_team}</span>
-                  <span>
-                    SLO 목표: 오류율 &lt; {inc.slo_error_rate}% · P95 &lt; {inc.slo_p95_ms}ms
-                  </span>
-                </div>
-              </>
-            ) : (
-              <p className="mt-1 text-xs text-slate-400">
-                좌측 패널에서 분석할 장애를 선택하세요.
-              </p>
-            )}
+            <button
+              type="button"
+              disabled={running}
+              onClick={handleAutoTriage}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/20 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {running ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{running ? "AI 원인 분석 중..." : "원클릭 AI 원인 분석"}</span>
+            </button>
           </div>
-
-          <button
-            type="button"
-            disabled={!inc || running}
-            onClick={handleAutoTriage}
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/20 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {running ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-            ) : (
-              <Play className="h-3.5 w-3.5" aria-hidden="true" />
-            )}
-            <span>{running ? "AI 원인 분석 중..." : "원클릭 자동 원인 분석"}</span>
-          </button>
         </div>
-
-        {/* Telemetry Snapshot + Deterministic Anomaly Findings */}
-        {detail && latestMetric && (
-          <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
-            <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">초당 요청(RPS)</div>
-              <div className="font-mono text-xs font-semibold text-slate-100">
-                {latestMetric.rps}
-              </div>
-            </div>
-            <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">오류율</div>
-              <div
-                className={`font-mono text-xs font-semibold ${
-                  latestMetric.error_rate_pct > 3 ? "text-rose-300" : "text-emerald-300"
-                }`}
-              >
-                {latestMetric.error_rate_pct}%
-              </div>
-            </div>
-            <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">P95 지연(ms)</div>
-              <div
-                className={`font-mono text-xs font-semibold ${
-                  latestMetric.p95_latency_ms > 2000 ? "text-rose-300" : "text-slate-100"
-                }`}
-              >
-                {latestMetric.p95_latency_ms}
-              </div>
-            </div>
-            <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">DB 풀 점유</div>
-              <div
-                className={`font-mono text-xs font-semibold ${
-                  latestMetric.db_pool_usage_pct > 80 ? "text-amber-300" : "text-slate-100"
-                }`}
-              >
-                {latestMetric.db_pool_usage_pct}%
-              </div>
-            </div>
-            <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">메모리</div>
-              <div
-                className={`font-mono text-xs font-semibold ${
-                  latestMetric.memory_usage_pct > 85 ? "text-rose-300" : "text-slate-100"
-                }`}
-              >
-                {latestMetric.memory_usage_pct}%
-              </div>
-            </div>
-            <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
-              <div className="text-[10px] text-slate-400">대기열</div>
-              <div className="font-mono text-xs font-semibold text-slate-100">
-                {latestMetric.queue_depth}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {detail && detail.detection.findings.length > 0 && (
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {detail.detection.findings.map((f) => (
-              <span
-                key={f.rule}
-                className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-950/50 px-2 py-0.5 text-[11px] text-rose-200"
-              >
-                <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
-                <span>{f.message}</span>
-              </span>
-            ))}
-          </div>
-        )}
-
-        {/* Quick Context Drawer for Deployments & Logs */}
-        {detail && (
-          <details className="trace-item mt-2 rounded border border-slate-800/90 bg-slate-900/50">
-            <summary className="flex cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white">
-              <ChevronDown
-                className="trace-chevron h-3.5 w-3.5 text-slate-400"
-                aria-hidden="true"
-              />
-              <Database className="h-3 w-3 text-cyan-400" aria-hidden="true" />
-              <span>
-                시드 근거 원시 데이터 보기 (배포 {detail.deployments.length}건 · 에러로그{" "}
-                {detail.error_logs.length}건)
-              </span>
-            </summary>
-            <div className="grid gap-2 border-t border-slate-800 p-2.5 text-[11px] md:grid-cols-2">
-              <div>
-                <div className="mb-1 font-semibold text-slate-300">최근 배포</div>
-                {detail.deployments.length === 0 ? (
-                  <p className="text-slate-500">최근 변경 배포 없음</p>
-                ) : (
-                  <ul className="space-y-1">
-                    {detail.deployments.slice(0, 3).map((d) => (
-                      <li
-                        key={d.deploy_id}
-                        className="rounded border border-slate-800 bg-slate-950 p-1.5"
-                      >
-                        <div className="font-mono text-cyan-300">
-                          {d.deploy_id} ({d.previous_version} → {d.version})
-                        </div>
-                        <div className="text-slate-300">{d.change_summary}</div>
-                      </li>
-                    ))}
-                  </ul>
+      ) : (
+        <div className="border-b border-slate-800 bg-slate-950/60 px-4 py-3">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <Bot className="h-4 w-4 text-cyan-400" aria-hidden="true" />
+                <h2 className="text-sm font-semibold text-slate-100">
+                  AI 장애 분석 어시스턴트
+                </h2>
+                {inc && (
+                  <span className="rounded border border-cyan-500/40 bg-cyan-500/15 px-2 py-0.5 font-mono text-xs font-bold text-cyan-200">
+                    {inc.incident_id}
+                  </span>
                 )}
+                <span className="rounded border border-slate-700 bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-300">
+                  {mode === "drill" ? "모의 훈련" : "실시간 클러스터"}
+                </span>
               </div>
-              <div>
-                <div className="mb-1 font-semibold text-slate-300">최근 에러 로그</div>
-                {detail.error_logs.length === 0 ? (
-                  <p className="text-slate-500">에러 로그 없음</p>
-                ) : (
-                  <ul className="space-y-1">
-                    {detail.error_logs.slice(0, 3).map((l) => (
-                      <li
-                        key={l.log_id}
-                        className="rounded border border-slate-800 bg-slate-950 p-1.5"
-                      >
-                        <div className="font-mono text-rose-300">
-                          {l.log_id} · {l.error_code}
-                        </div>
-                        <div className="truncate text-slate-300">{l.message}</div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
+
+              {loadingDetail && !inc ? (
+                <p className="mt-1.5 text-xs text-slate-400">장애 상세 정보 불러오는 중...</p>
+              ) : inc ? (
+                <>
+                  <p className="mt-1 text-xs font-medium text-slate-200">{inc.title}</p>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                    <span>
+                      서비스:{" "}
+                      <strong className="font-mono text-slate-200">{inc.service_id}</strong> (
+                      {inc.tier})
+                    </span>
+                    <span>담당: {inc.owner_team}</span>
+                    <span>
+                      SLO 목표: 오류율 &lt; {inc.slo_error_rate}% · P95 &lt; {inc.slo_p95_ms}ms
+                    </span>
+                  </div>
+                </>
+              ) : (
+                <p className="mt-1 text-xs text-slate-400">
+                  좌측 패널에서 분석할 장애를 선택하세요.
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={!inc || running}
+              onClick={handleAutoTriage}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-cyan-500 px-3 py-2 text-xs font-semibold text-slate-950 shadow-sm shadow-cyan-500/20 transition-colors hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {running ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{running ? "AI 원인 분석 중..." : "원클릭 자동 원인 분석"}</span>
+            </button>
+          </div>
+
+          {/* Telemetry Snapshot + Deterministic Anomaly Findings */}
+          {detail && latestMetric && (
+            <div className="mt-2.5 grid grid-cols-3 gap-1.5 sm:grid-cols-6">
+              <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
+                <div className="text-[10px] text-slate-400">초당 요청(RPS)</div>
+                <div className="font-mono text-xs font-semibold text-slate-100">
+                  {latestMetric.rps}
+                </div>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
+                <div className="text-[10px] text-slate-400">오류율</div>
+                <div
+                  className={`font-mono text-xs font-semibold ${
+                    latestMetric.error_rate_pct > 3 ? "text-rose-300" : "text-emerald-300"
+                  }`}
+                >
+                  {latestMetric.error_rate_pct}%
+                </div>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
+                <div className="text-[10px] text-slate-400">P95 지연(ms)</div>
+                <div
+                  className={`font-mono text-xs font-semibold ${
+                    latestMetric.p95_latency_ms > 2000 ? "text-rose-300" : "text-slate-100"
+                  }`}
+                >
+                  {latestMetric.p95_latency_ms}
+                </div>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
+                <div className="text-[10px] text-slate-400">DB 풀 점유</div>
+                <div
+                  className={`font-mono text-xs font-semibold ${
+                    latestMetric.db_pool_usage_pct > 80 ? "text-amber-300" : "text-slate-100"
+                  }`}
+                >
+                  {latestMetric.db_pool_usage_pct}%
+                </div>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
+                <div className="text-[10px] text-slate-400">메모리</div>
+                <div
+                  className={`font-mono text-xs font-semibold ${
+                    latestMetric.memory_usage_pct > 85 ? "text-rose-300" : "text-slate-100"
+                  }`}
+                >
+                  {latestMetric.memory_usage_pct}%
+                </div>
+              </div>
+              <div className="rounded border border-slate-800 bg-slate-900/90 px-2 py-1">
+                <div className="text-[10px] text-slate-400">대기열</div>
+                <div className="font-mono text-xs font-semibold text-slate-100">
+                  {latestMetric.queue_depth}
+                </div>
               </div>
             </div>
-          </details>
-        )}
-      </div>
+          )}
+
+          {detail && detail.detection.findings.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {detail.detection.findings.map((f) => (
+                <span
+                  key={f.rule}
+                  className="inline-flex items-center gap-1 rounded border border-rose-500/35 bg-rose-950/50 px-2 py-0.5 text-[11px] text-rose-200"
+                >
+                  <AlertCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{f.message}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
+          {/* Quick Context Drawer for Deployments & Logs */}
+          {detail && (
+            <details className="trace-item mt-2 rounded border border-slate-800/90 bg-slate-900/50">
+              <summary className="flex cursor-pointer items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-medium text-slate-300 hover:text-white">
+                <ChevronDown
+                  className="trace-chevron h-3.5 w-3.5 text-slate-400"
+                  aria-hidden="true"
+                />
+                <Database className="h-3 w-3 text-cyan-400" aria-hidden="true" />
+                <span>
+                  시드 근거 원시 데이터 보기 (배포 {detail.deployments.length}건 · 에러로그{" "}
+                  {detail.error_logs.length}건)
+                </span>
+              </summary>
+              <div className="grid gap-2 border-t border-slate-800 p-2.5 text-[11px] md:grid-cols-2">
+                <div>
+                  <div className="mb-1 font-semibold text-slate-300">최근 배포</div>
+                  {detail.deployments.length === 0 ? (
+                    <p className="text-slate-500">최근 변경 배포 없음</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {detail.deployments.slice(0, 3).map((d) => (
+                        <li
+                          key={d.deploy_id}
+                          className="rounded border border-slate-800 bg-slate-950 p-1.5"
+                        >
+                          <div className="font-mono text-cyan-300">
+                            {d.deploy_id} ({d.previous_version} → {d.version})
+                          </div>
+                          <div className="text-slate-300">{d.change_summary}</div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  <div className="mb-1 font-semibold text-slate-300">최근 에러 로그</div>
+                  {detail.error_logs.length === 0 ? (
+                    <p className="text-slate-500">에러 로그 없음</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {detail.error_logs.slice(0, 3).map((l) => (
+                        <li
+                          key={l.log_id}
+                          className="rounded border border-slate-800 bg-slate-950 p-1.5"
+                        >
+                          <div className="font-mono text-rose-300">
+                            {l.log_id} · {l.error_code}
+                          </div>
+                          <div className="truncate text-slate-300">{l.message}</div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </details>
+          )}
+        </div>
+      )}
 
       {/* Conversation & Ticket Area */}
       <div className="console-scroll flex-1 space-y-4 overflow-y-auto p-4">
@@ -590,8 +721,11 @@ export function TriageCopilotPanel({
               AI 장애 분석 어시스턴트 대기 중
             </h3>
             <p className="mt-1 text-xs text-slate-400">
-              상단의 <strong className="text-cyan-300">[원클릭 자동 원인 분석]</strong>을 누르거나 아래
-              질의 입력창에서 AI 도구 기반 원인 분석을 실행하세요.
+              상단의{" "}
+              <strong className="text-cyan-300">
+                {selectedLiveAlert ? "[원클릭 AI 원인 분석]" : "[원클릭 자동 원인 분석]"}
+              </strong>
+              을 누르거나 아래 질의 입력창에서 AI 도구 기반 원인 분석을 실행하세요.
             </p>
             {quickPrompts.length > 0 && (
               <div className="mt-4 flex flex-wrap justify-center gap-1.5">
@@ -704,9 +838,11 @@ export function TriageCopilotPanel({
               }
             }}
             placeholder={
-              inc
-                ? `${inc.incident_id} (${inc.service_id})에 대해 질문하거나 원인 분석을 요청하세요... (Enter 전송)`
-                : "인시던트를 선택하고 질의를 입력하세요..."
+              selectedLiveAlert
+                ? `${liveAlertName} (${liveAlertTarget})에 대해 질문하거나 원인 분석을 요청하세요... (Enter 전송)`
+                : inc
+                  ? `${inc.incident_id} (${inc.service_id})에 대해 질문하거나 원인 분석을 요청하세요... (Enter 전송)`
+                  : "인시던트를 선택하고 질의를 입력하세요..."
             }
             disabled={running}
             className="min-h-[44px] flex-1 resize-none rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none disabled:opacity-60"

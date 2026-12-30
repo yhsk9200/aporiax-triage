@@ -32,11 +32,27 @@ from backend.domains.aiops.tools import (
 router = APIRouter(prefix="/api", tags=["agent"])
 
 
+class LiveAlertContext(BaseModel):
+    alertname: str = Field(..., min_length=1, max_length=200)
+    service_id: str | None = Field(default=None, max_length=200)
+    severity: str | None = Field(default=None, max_length=64)
+    namespace: str | None = Field(default=None, max_length=200)
+    pod: str | None = Field(default=None, max_length=200)
+    container: str | None = Field(default=None, max_length=200)
+    summary: str | None = Field(default=None, max_length=1000)
+    description: str | None = Field(default=None, max_length=2000)
+    timestamp: str | None = Field(default=None, max_length=100)
+
+
 class TriageRequest(BaseModel):
     incident_id: str | None = Field(default=None, description="Optional incident ID (e.g., INC-101).")
     message: str = Field(..., min_length=1, max_length=4000, description="User triage prompt.")
     mode: Literal["drill", "live"] = "drill"
     max_steps: int | None = Field(default=None, ge=1, le=10)
+    live_alert: LiveAlertContext | None = Field(
+        default=None,
+        description="Optional live Alertmanager alert payload for one-click triage.",
+    )
 
 
 class TriageResponse(BaseModel):
@@ -115,6 +131,33 @@ def _load_incident_context(incident_id: str) -> str:
     )
 
 
+def _format_live_alert_context(alert: LiveAlertContext) -> str:
+    """Format a live Alertmanager alert into a structured read-only triage context block."""
+    lines = ["[Active Live Alert Context]"]
+    fields = (
+        ("alertname", alert.alertname),
+        ("service_id", alert.service_id),
+        ("severity", alert.severity),
+        ("namespace", alert.namespace),
+        ("pod", alert.pod),
+        ("container", alert.container),
+        ("summary", alert.summary),
+        ("description", alert.description),
+        ("timestamp", alert.timestamp),
+    )
+    for label, value in fields:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if cleaned:
+                lines.append(f"- {label}: {cleaned}")
+    lines.append(
+        "- Investigation instruction: Use Read-Only tools "
+        "(get_service_metrics, get_recent_deployments, query_error_logs, "
+        "search_runbook_rag) to diagnose the root cause and recommend safe remediation guidance."
+    )
+    return "\n".join(lines)
+
+
 @router.post("/agent/triage", response_model=TriageResponse)
 async def run_triage(
     payload: TriageRequest,
@@ -136,6 +179,8 @@ async def run_triage(
     context_lines = [f"[Execution Mode: {payload.mode}]"]
     if payload.incident_id:
         context_lines.append(_load_incident_context(payload.incident_id.strip()))
+    if payload.live_alert is not None:
+        context_lines.append(_format_live_alert_context(payload.live_alert))
     context_prefix = "\n\n".join(context_lines)
 
     tool_ctx = build_default_tool_context(
