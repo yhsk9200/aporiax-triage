@@ -115,6 +115,7 @@ async def test_mock_25_question_eval_end_to_end(tmp_path: Path) -> None:
 def test_eval_api_endpoints(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     runtime_db = tmp_path / "triage_runtime.sqlite"
     monkeypatch.setenv("RUNTIME_DB_PATH", str(runtime_db))
+    monkeypatch.setenv("ALLOW_REMOTE_EVAL_RUN", "true")
     get_settings.cache_clear()
     settings = get_settings()
     init_runtime_db(baked_path=settings.baked_db_path, runtime_path=runtime_db, force=True)

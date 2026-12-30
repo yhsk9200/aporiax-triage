@@ -49,6 +49,26 @@ def _connect_db() -> sqlite3.Connection:
     return conn
 
 
+def _sanitize_cluster_status(
+    status: dict[str, Any], *, expose_internal: bool
+) -> dict[str, Any]:
+    """Mask internal cluster component endpoints unless explicitly enabled."""
+    if expose_internal:
+        return status
+    components = status.get("components")
+    if not isinstance(components, dict):
+        return status
+    masked_components = {
+        name: (
+            {**comp, "endpoint": "in-cluster (masked)"}
+            if isinstance(comp, dict)
+            else comp
+        )
+        for name, comp in components.items()
+    }
+    return {**status, "components": masked_components}
+
+
 @router.get("/cluster/status")
 async def cluster_status(
     clients: LiveClusterClients = Depends(get_live_clients),
@@ -57,7 +77,9 @@ async def cluster_status(
     settings = get_settings()
     status = await clients.get_cluster_status()
     status["app_mode"] = settings.app_mode
-    return status
+    return _sanitize_cluster_status(
+        status, expose_internal=settings.expose_internal_endpoints
+    )
 
 
 @router.get("/incidents")
@@ -148,7 +170,10 @@ async def list_incidents(
         "incidents": incidents,
     }
     if mode == "live":
-        response["cluster_status"] = await clients.get_cluster_status()
+        cluster_data = await clients.get_cluster_status()
+        response["cluster_status"] = _sanitize_cluster_status(
+            cluster_data, expose_internal=settings.expose_internal_endpoints
+        )
         response["live_alerts"] = await clients.alertmanager.get_active_alerts(limit=20)
     return response
 
@@ -262,7 +287,10 @@ async def get_incident_detail(
         "tickets": tickets,
     }
     if mode == "live":
-        result["cluster_status"] = await clients.get_cluster_status()
+        cluster_data = await clients.get_cluster_status()
+        result["cluster_status"] = _sanitize_cluster_status(
+            cluster_data, expose_internal=settings.expose_internal_endpoints
+        )
         result["live_alerts"] = await clients.alertmanager.get_active_alerts(
             service_id=row["service_id"], limit=20
         )

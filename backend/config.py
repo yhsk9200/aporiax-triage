@@ -74,6 +74,13 @@ class Settings(BaseSettings):
     rag_similarity_cutoff: float = 0.75
     agent_max_steps: int = 5
 
+    # Public Exposure Security Hardening
+    triage_rate_limit_per_ip_per_min: int = 6
+    triage_rate_limit_global_per_day: int = 150
+    allow_live_load_test: bool = False
+    allow_remote_eval_run: bool = False
+    expose_internal_endpoints: bool = False
+
     # Live Cluster Mode Endpoints (ClusterIP defaults)
     prometheus_url: str = (
         "http://platform-monitoring-kube-p-prometheus.platform-monitoring.svc.cluster.local:9090"
