@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from pathlib import Path
 from typing import Any, Literal
@@ -20,6 +21,14 @@ from backend.core.agent.approval import (
     TicketStatus,
 )
 from backend.core.agent.runner import AgentRunner, ToolTrace
+from backend.core.gateway.base import (
+    GatewayError,
+    MacHostUnreachableError,
+    ProviderExecutionError,
+    ProviderUnavailableError,
+    QueueFullError,
+    QueueTimeoutError,
+)
 from backend.core.gateway.queue_gateway import ConcurrencyQueueGateway
 from backend.core.gateway.rate_limiter import TriageRateLimiter, extract_client_ip
 from backend.domains.aiops.live_clients import LiveClusterClients
@@ -29,7 +38,72 @@ from backend.domains.aiops.tools import (
     build_default_tool_context,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api", tags=["agent"])
+
+
+def _gateway_error_to_http_exception(exc: GatewayError) -> HTTPException:
+    """Map structured gateway errors to safe, situation-specific Korean HTTP responses."""
+    logger.warning(
+        "Triage gateway error [%s / upstream=%s]: %s",
+        exc.code,
+        exc.upstream_status,
+        exc,
+    )
+    if isinstance(exc, QueueFullError):
+        return HTTPException(
+            status_code=429,
+            detail="동시 AI 분석 요청이 몰려 대기열이 가득 찼습니다. 잠시 후 다시 시도해 주세요.",
+        )
+    if isinstance(exc, QueueTimeoutError):
+        return HTTPException(
+            status_code=504,
+            detail="AI 요청 대기열 처리 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.",
+        )
+    if isinstance(exc, (ProviderUnavailableError, MacHostUnreachableError)):
+        return HTTPException(
+            status_code=503,
+            detail=(
+                "현재 1순위 로컬 모델과 클라우드 예비 모델(Gemini) 모두 사용할 수 없는 상태입니다. "
+                "잠시 후 다시 시도하거나 관리자에게 API 설정을 확인해 주세요."
+            ),
+        )
+    if isinstance(exc, ProviderExecutionError):
+        upstream = exc.upstream_status
+        if upstream == 429:
+            return HTTPException(
+                status_code=429,
+                detail="클라우드 AI 모델의 무료 호출 한도(분당/일일)에 도달했습니다. 잠시 후 다시 시도해 주세요.",
+            )
+        if upstream in {500, 502, 503}:
+            return HTTPException(
+                status_code=503,
+                detail="외부 AI 모델(Gemini)이 일시적으로 혼잡합니다. 잠시 후 다시 시도해 주세요.",
+            )
+        if upstream == 504:
+            return HTTPException(
+                status_code=504,
+                detail="AI 모델 응답 시간이 초과되었습니다. 질문을 조금 더 짧게 입력하거나 잠시 후 다시 시도해 주세요.",
+            )
+        if upstream in {401, 403}:
+            return HTTPException(
+                status_code=503,
+                detail="클라우드 AI 모델 인증 설정에 문제가 발생했습니다. 관리자에게 문의해 주세요.",
+            )
+        if upstream in {400, 404}:
+            return HTTPException(
+                status_code=502,
+                detail="AI 모델 요청 처리 중 설정 또는 형식 오류가 발생했습니다. 관리자가 서버 로그를 확인해야 합니다.",
+            )
+        return HTTPException(
+            status_code=502,
+            detail="AI 모델 응답 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+        )
+    return HTTPException(
+        status_code=503,
+        detail="AI 모델 게이트웨이 처리 중 일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.",
+    )
 
 
 class LiveAlertContext(BaseModel):
@@ -201,7 +275,10 @@ async def run_triage(
         stream=False,
         pre_run_guard=check_aiops_guardrail,
     )
-    result = await runner.run(payload.message, context_prefix=context_prefix)
+    try:
+        result = await runner.run(payload.message, context_prefix=context_prefix)
+    except GatewayError as exc:
+        raise _gateway_error_to_http_exception(exc) from exc
     return TriageResponse(
         incident_id=payload.incident_id,
         mode=payload.mode,

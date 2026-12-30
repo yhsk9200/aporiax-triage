@@ -28,13 +28,22 @@ class GatewayError(Exception):
 
     code: str = "GATEWAY_ERROR"
     http_status: int = 500
+    upstream_status: int | None = None
 
-    def __init__(self, message: str, *, code: str | None = None, http_status: int | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str | None = None,
+        http_status: int | None = None,
+        upstream_status: int | None = None,
+    ):
         super().__init__(message)
         if code is not None:
             self.code = code
         if http_status is not None:
             self.http_status = http_status
+        self.upstream_status = upstream_status
 
 
 class MacHostUnreachableError(GatewayError):

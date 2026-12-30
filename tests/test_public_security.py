@@ -10,10 +10,14 @@ from starlette.requests import Request
 
 from backend.config import get_settings, init_runtime_db
 from backend.core.gateway.base import (
+    GatewayError,
     GatewayMetrics,
     GatewayRequest,
     GatewayResponse,
     ModelProvider,
+    ProviderExecutionError,
+    ProviderUnavailableError,
+    QueueFullError,
 )
 from backend.core.gateway.queue_gateway import ConcurrencyQueueGateway
 from backend.core.gateway.rate_limiter import TriageRateLimiter, extract_client_ip
@@ -268,3 +272,91 @@ def test_spa_fallback_long_scanner_payload_returns_404(
 
         null_byte = client.get("/foo%00bar")
         assert null_byte.status_code == 404
+
+
+class _ErrorRaisingProvider(ModelProvider):
+    """Mock provider that raises a configurable GatewayError."""
+
+    def __init__(self) -> None:
+        self.exc: GatewayError | None = None
+
+    @property
+    def name(self) -> str:
+        return "ollama"
+
+    @property
+    def default_model(self) -> str:
+        return "gemma4:12b"
+
+    async def health_check(self, timeout_sec: float = 1.5) -> bool:
+        return True
+
+    async def generate(self, request: GatewayRequest) -> GatewayResponse:
+        assert self.exc is not None
+        raise self.exc
+
+
+def test_triage_gateway_errors_return_structured_korean_http_responses(
+    isolated_security_env: Path,
+) -> None:
+    provider = _ErrorRaisingProvider()
+    cases: list[tuple[GatewayError, int, str]] = [
+        (
+            ProviderExecutionError("Gemini returned HTTP 503: overload", upstream_status=503),
+            503,
+            "혼잡",
+        ),
+        (
+            ProviderExecutionError("Gemini returned HTTP 429: quota", upstream_status=429),
+            429,
+            "호출 한도",
+        ),
+        (
+            ProviderExecutionError("Gemini request timed out after 45s", upstream_status=504),
+            504,
+            "시간이 초과",
+        ),
+        (
+            ProviderExecutionError("Gemini returned HTTP 401: invalid key", upstream_status=401),
+            503,
+            "인증",
+        ),
+        (
+            ProviderExecutionError("Gemini returned HTTP 400: invalid schema", upstream_status=400),
+            502,
+            "형식",
+        ),
+        (
+            QueueFullError("Gateway queue is full"),
+            429,
+            "대기열",
+        ),
+        (
+            ProviderUnavailableError("GEMINI_API_KEY is not configured"),
+            503,
+            "사용할 수 없는 상태",
+        ),
+    ]
+
+    with TestClient(app) as client:
+        app.state.gateway = ConcurrencyQueueGateway(
+            primary=provider,
+            fallback=None,
+            max_concurrent=3,
+            max_queue_size=12,
+            queue_timeout_ms=3000,
+            db_path=isolated_security_env,
+        )
+
+        for idx, (exc, expected_status, expected_snippet) in enumerate(cases):
+            provider.exc = exc
+            resp = client.post(
+                "/api/agent/triage",
+                headers={"CF-Connecting-IP": f"203.0.113.{100 + idx}"},
+                json={"message": "Check INC-101 root cause", "mode": "drill"},
+            )
+            assert resp.status_code == expected_status
+            detail = resp.json()["detail"]
+            assert expected_snippet in detail
+            assert "Traceback" not in detail
+            assert "GEMINI_API_KEY is not configured" not in detail

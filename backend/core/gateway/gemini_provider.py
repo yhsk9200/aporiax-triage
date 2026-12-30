@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import time
@@ -24,6 +25,8 @@ from backend.core.gateway.base import (
 
 logger = logging.getLogger(__name__)
 
+_RETRYABLE_UPSTREAM_STATUSES = frozenset({429, 500, 502, 503, 504})
+_PRIMARY_RETRY_STATUSES = frozenset({500, 502, 503, 504})
 _GEMINI_UNSUPPORTED_SCHEMA_KEYS = frozenset({"$schema", "additionalProperties"})
 
 
@@ -154,6 +157,7 @@ class GeminiProvider(ModelProvider):
         fallback_model: str = "gemini-3.5-flash",
         base_url: str = "https://generativelanguage.googleapis.com/v1beta",
         timeout_sec: float = 45.0,
+        retry_backoff_sec: float = 0.8,
         allow_simulation: bool = False,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
@@ -162,6 +166,7 @@ class GeminiProvider(ModelProvider):
         self.fallback_model = fallback_model
         self.base_url = base_url.rstrip("/")
         self.timeout_sec = timeout_sec
+        self.retry_backoff_sec = max(0.0, retry_backoff_sec)
         self.allow_simulation = allow_simulation
         self._transport = transport
 
@@ -214,10 +219,10 @@ class GeminiProvider(ModelProvider):
         )
 
     async def generate(self, request: GatewayRequest) -> GatewayResponse:
-        target_model = (request.model or self._default_model).strip()
+        primary_model = (request.model or self._default_model).strip()
         if not self.api_key:
             if self.allow_simulation:
-                return self._simulate_response(request, target_model)
+                return self._simulate_response(request, primary_model)
             raise ProviderUnavailableError(
                 "GEMINI_API_KEY is not configured; Cloud Gemini fallback is unavailable."
             )
@@ -229,24 +234,70 @@ class GeminiProvider(ModelProvider):
         }
         use_stream = request.stream
         action = "streamGenerateContent?alt=sse" if use_stream else "generateContent"
-        url = f"{self.base_url}/models/{target_model}:{action}"
+
+        async def _attempt_model(
+            client: httpx.AsyncClient,
+            model_name: str,
+            t_attempt_start: float,
+        ) -> dict[str, Any]:
+            url = f"{self.base_url}/models/{model_name}:{action}"
+            try:
+                if use_stream:
+                    return await self._call_stream(client, url, headers, payload, t_attempt_start)
+                return await self._call_json(client, url, headers, payload, t_attempt_start)
+            except httpx.TimeoutException as exc:
+                raise ProviderExecutionError(
+                    f"Gemini request timed out after {self.timeout_sec}s: {exc}",
+                    upstream_status=504,
+                ) from exc
+            except httpx.HTTPError as exc:
+                raise ProviderExecutionError(
+                    f"Gemini HTTP error: {exc}",
+                    upstream_status=502,
+                ) from exc
 
         t_start = time.perf_counter()
-        try:
-            async with httpx.AsyncClient(
-                timeout=self.timeout_sec,
-                transport=self._transport,
-            ) as client:
-                if use_stream:
-                    result = await self._call_stream(client, url, headers, payload, t_start)
-                else:
-                    result = await self._call_json(client, url, headers, payload, t_start)
-        except httpx.TimeoutException as exc:
-            raise ProviderExecutionError(
-                f"Gemini request timed out after {self.timeout_sec}s: {exc}"
-            ) from exc
-        except httpx.HTTPError as exc:
-            raise ProviderExecutionError(f"Gemini HTTP error: {exc}") from exc
+        used_model = primary_model
+        async with httpx.AsyncClient(
+            timeout=self.timeout_sec,
+            transport=self._transport,
+        ) as client:
+            try:
+                result = await _attempt_model(client, primary_model, t_start)
+            except ProviderExecutionError as first_err:
+                latest_err: ProviderExecutionError | None = first_err
+                if first_err.upstream_status in _PRIMARY_RETRY_STATUSES:
+                    logger.warning(
+                        "Gemini model '%s' failed with upstream_status=%s; retrying once after %.2fs backoff.",
+                        primary_model,
+                        first_err.upstream_status,
+                        self.retry_backoff_sec,
+                    )
+                    if self.retry_backoff_sec > 0:
+                        await asyncio.sleep(self.retry_backoff_sec)
+                    try:
+                        result = await _attempt_model(client, primary_model, t_start)
+                        latest_err = None
+                    except ProviderExecutionError as retry_err:
+                        latest_err = retry_err
+
+                if latest_err is not None:
+                    secondary_model = (self.fallback_model or "").strip()
+                    if (
+                        latest_err.upstream_status in _RETRYABLE_UPSTREAM_STATUSES
+                        and secondary_model
+                        and secondary_model != primary_model
+                    ):
+                        logger.warning(
+                            "Gemini switching from '%s' to fallback model '%s' after upstream_status=%s.",
+                            primary_model,
+                            secondary_model,
+                            latest_err.upstream_status,
+                        )
+                        used_model = secondary_model
+                        result = await _attempt_model(client, secondary_model, t_start)
+                    else:
+                        raise latest_err
 
         total_latency_ms = max(0.0, (time.perf_counter() - t_start) * 1000.0)
         content: str = result["content"]
@@ -268,7 +319,7 @@ class GeminiProvider(ModelProvider):
         metrics = GatewayMetrics(
             request_id=request.request_id,
             provider=self.name,
-            model=target_model,
+            model=used_model,
             ttft_ms=round(ttft_ms, 2),
             total_latency_ms=round(total_latency_ms, 2),
             tokens_per_sec=round(tokens_per_sec, 2),
@@ -281,7 +332,7 @@ class GeminiProvider(ModelProvider):
             content=content,
             tool_calls=tool_calls,
             provider=self.name,
-            model=target_model,
+            model=used_model,
             metrics=metrics,
             finish_reason=result["finish_reason"],
             raw=result["raw"],
@@ -307,7 +358,8 @@ class GeminiProvider(ModelProvider):
             if resp.status_code >= 400:
                 body = (await resp.aread()).decode("utf-8", errors="replace")
                 raise ProviderExecutionError(
-                    f"Gemini returned HTTP {resp.status_code}: {body[:300]}"
+                    f"Gemini returned HTTP {resp.status_code}: {body[:300]}",
+                    upstream_status=resp.status_code,
                 )
 
             content_type = resp.headers.get("content-type", "").lower()
@@ -378,7 +430,8 @@ class GeminiProvider(ModelProvider):
         resp = await client.post(url, headers=headers, json=payload)
         if resp.status_code >= 400:
             raise ProviderExecutionError(
-                f"Gemini returned HTTP {resp.status_code}: {resp.text[:300]}"
+                f"Gemini returned HTTP {resp.status_code}: {resp.text[:300]}",
+                upstream_status=resp.status_code,
             )
         try:
             data = resp.json()
