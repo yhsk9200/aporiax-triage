@@ -725,3 +725,96 @@ def test_gemini_thought_signature_preservation_and_skip_fallback() -> None:
     assert model_parts[0]["thoughtSignature"] == "sig-abc-123"
     assert model_parts[1]["functionCall"]["name"] == "get_recent_deployments"
     assert model_parts[1]["thoughtSignature"] == "skip_thought_signature_validator"
+
+
+async def test_gemini_provider_retries_503_and_fails_over_to_secondary_model() -> None:
+    req = GatewayRequest(
+        messages=[ChatMessage(role="user", content="Investigate INC-101")],
+        stream=False,
+    )
+
+    def _ok_payload(text: str) -> dict[str, Any]:
+        return {
+            "candidates": [
+                {
+                    "finishReason": "STOP",
+                    "content": {"parts": [{"text": text}]},
+                }
+            ],
+            "usageMetadata": {"promptTokenCount": 12, "candidatesTokenCount": 8},
+        }
+
+    # Sub-case A: first call returns 503, second call returns 200 on same primary model
+    calls_a: list[str] = []
+
+    def _handler_a(httpx_req: httpx.Request) -> httpx.Response:
+        calls_a.append(str(httpx_req.url))
+        if len(calls_a) == 1:
+            return httpx.Response(503, text="Service Unavailable")
+        return httpx.Response(200, json=_ok_payload("Recovered on retry"))
+
+    provider_a = GeminiProvider(
+        api_key="test-fake-key",
+        model="gemini-3.5-flash-lite",
+        fallback_model="gemini-3.5-flash",
+        retry_backoff_sec=0.0,
+        transport=httpx.MockTransport(_handler_a),
+    )
+    resp_a = await provider_a.generate(req)
+    assert len(calls_a) == 2
+    assert all("gemini-3.5-flash-lite" in url for url in calls_a)
+    assert resp_a.model == "gemini-3.5-flash-lite"
+    assert resp_a.metrics.model == "gemini-3.5-flash-lite"
+    assert resp_a.content == "Recovered on retry"
+
+    # Sub-case B: first 2 calls on primary return 503 -> 3rd call switches to secondary model
+    calls_b: list[str] = []
+
+    def _handler_b(httpx_req: httpx.Request) -> httpx.Response:
+        calls_b.append(str(httpx_req.url))
+        if len(calls_b) <= 2:
+            return httpx.Response(503, text="Still overloaded")
+        return httpx.Response(200, json=_ok_payload("Succeeded on fallback model"))
+
+    provider_b = GeminiProvider(
+        api_key="test-fake-key",
+        model="gemini-3.5-flash-lite",
+        fallback_model="gemini-3.5-flash",
+        retry_backoff_sec=0.0,
+        transport=httpx.MockTransport(_handler_b),
+    )
+    resp_b = await provider_b.generate(req)
+    assert len(calls_b) == 3
+    assert "gemini-3.5-flash-lite" in calls_b[0]
+    assert "gemini-3.5-flash-lite" in calls_b[1]
+    assert "gemini-3.5-flash:" in calls_b[2]
+    assert resp_b.model == "gemini-3.5-flash"
+    assert resp_b.metrics.model == "gemini-3.5-flash"
+    assert resp_b.content == "Succeeded on fallback model"
+
+    # Sub-case C: first call returns 429 -> immediately switches to secondary model without primary retry
+    calls_c: list[str] = []
+
+    def _handler_c(httpx_req: httpx.Request) -> httpx.Response:
+        calls_c.append(str(httpx_req.url))
+        if len(calls_c) == 1:
+            return httpx.Response(429, text="Quota exceeded")
+        return httpx.Response(200, json=_ok_payload("Immediate 429 failover"))
+
+    provider_c = GeminiProvider(
+        api_key="test-fake-key",
+        model="gemini-3.5-flash-lite",
+        fallback_model="gemini-3.5-flash",
+        retry_backoff_sec=5.0,
+        transport=httpx.MockTransport(_handler_c),
+    )
+    t0 = time.perf_counter()
+    resp_c = await provider_c.generate(req)
+    elapsed = time.perf_counter() - t0
+    assert len(calls_c) == 2
+    assert "gemini-3.5-flash-lite:" in calls_c[0]
+    assert "gemini-3.5-flash:" in calls_c[1]
+    assert elapsed < 1.0  # did not sleep retry_backoff_sec on 429
+    assert resp_c.model == "gemini-3.5-flash"
+    assert resp_c.metrics.model == "gemini-3.5-flash"
+    assert resp_c.content == "Immediate 429 failover"
